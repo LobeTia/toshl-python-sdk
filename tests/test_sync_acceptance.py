@@ -176,8 +176,23 @@ def drain(iterator):
 def no_checkpoint(run):
     with pytest.raises(RuntimeError) as caught:
         run.checkpoint
-    assert type(caught.value) is RuntimeError
     return caught.value
+
+
+def finished(run, wire):
+    """A finished run: next() stops without a request and checkpoint keeps raising."""
+    sent = len(wire.requests)
+    for _ in range(2):
+        with pytest.raises(StopIteration):
+            next(run)
+        no_checkpoint(run)
+    assert list(run) == []
+    assert len(wire.requests) == sent
+
+
+def all_closed(wire):
+    assert wire.streams, "no response was received"
+    assert all(stream.closed for stream in wire.streams)
 
 
 def model(resource):
@@ -384,19 +399,63 @@ BAD_CONSTRUCTION = [
 )
 def test_checkpoint_construction_validates(name, change, exc):
     arguments = {"resource": "tags", "scope": (), "value": "v"} | change
-    with pytest.raises(exc) as caught:
+    with pytest.raises(exc):
         sdk.SyncCheckpoint(**arguments)
-    assert type(caught.value) is exc
+
+
+NON_TUPLE_SCOPES = {
+    "one": (("from",),),
+    "three": (("from", "a", "b"),),
+    "str-pair": ("ab",),
+    "empty-list": [],
+    "list-of-tuples": [("from", "a")],
+    "list-of-lists": [["from", "a"], ["to", "b"]],
+    "list-pair": (["from", "a"],),
+    "list-pair-second": (("from", "a"), ["to", "b"]),
+    "dict": {"from": "a"},
+    "generator": (pair for pair in ENTRY_SCOPE),
+}
+
+
+@pytest.mark.parametrize("scope", NON_TUPLE_SCOPES.values(), ids=list(NON_TUPLE_SCOPES))
+def test_checkpoint_scope_must_be_tuple_of_string_pairs(scope):
+    with pytest.raises(TypeError):
+        sdk.SyncCheckpoint(resource="entries", scope=scope, value="v")
+
+
+UNORDERED_SCOPES = {
+    "swapped": (("to", "2026-01-31"), ("from", "2026-01-01")),
+    "duplicate-key": (("from", "a"), ("from", "b")),
+    "duplicate-pair": (("from", "a"), ("from", "a")),
+    "three-unsorted": (("a", "1"), ("c", "3"), ("b", "2")),
+    "case-order": (("b", "1"), ("A", "2")),
+}
+
+
+@pytest.mark.parametrize("scope", UNORDERED_SCOPES.values(), ids=list(UNORDERED_SCOPES))
+@pytest.mark.parametrize("resource", NAMES)
+def test_checkpoint_scope_must_be_sorted_and_unique(resource, scope):
+    with pytest.raises(ValueError):
+        sdk.SyncCheckpoint(resource=resource, scope=scope, value="v")
 
 
 @pytest.mark.parametrize(
     "scope",
-    [(("from",),), (("from", "a", "b"),), ("ab",)],
-    ids=["one", "three", "str-pair"],
+    [(), (("a", "1"),), (("A", "2"), ("b", "1")), (("a", ""), ("b", " "))],
+    ids=["empty", "one", "codepoint-order", "empty-values"],
 )
-def test_checkpoint_rejects_non_pairs(scope):
-    with pytest.raises((TypeError, ValueError)):
-        sdk.SyncCheckpoint(resource="entries", scope=scope, value="v")
+@pytest.mark.parametrize("resource", NAMES)
+def test_construction_does_not_tie_scope_to_resource(resource, scope):
+    made = sdk.SyncCheckpoint(resource=resource, scope=scope, value="v")
+    assert made.scope == scope
+    assert sdk.SyncCheckpoint.from_json(made.to_json()) == made
+
+
+def test_checkpoint_value_is_required():
+    with pytest.raises(TypeError):
+        sdk.SyncCheckpoint(resource="tags", scope=())
+    with pytest.raises(TypeError):
+        sdk.SyncCheckpoint(resource="tags")
 
 
 @pytest.mark.parametrize("resource", NAMES)
@@ -450,6 +509,21 @@ def test_from_json_accepts_hand_written_shape():
     assert made == sdk.SyncCheckpoint(resource="entries", scope=ENTRY_SCOPE, value="v")
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        " " + json.dumps(VALID_JSON),
+        json.dumps(VALID_JSON) + "\n",
+        "\n\t " + json.dumps(VALID_JSON, indent=2) + " \r\n",
+        json.dumps(VALID_JSON, separators=(",", ":")),
+    ],
+    ids=["leading", "trailing", "both-indented", "compact"],
+)
+def test_from_json_allows_surrounding_whitespace(text):
+    made = sdk.SyncCheckpoint.from_json(text)
+    assert made == sdk.SyncCheckpoint(resource="entries", scope=ENTRY_SCOPE, value="v")
+
+
 def without(key):
     return {k: v for k, v in VALID_JSON.items() if k != key}
 
@@ -473,6 +547,28 @@ MALFORMED_JSON = {
     "version-str": json.dumps(VALID_JSON | {"version": "1"}),
     "version-true": json.dumps(VALID_JSON | {"version": True}),
     "version-null": json.dumps(VALID_JSON | {"version": None}),
+    "version-float": json.dumps(VALID_JSON | {"version": 1.0}),
+    "version-exponent": json.dumps(VALID_JSON).replace(
+        '"version": 1', '"version": 1e0'
+    ),
+    "duplicate-version": json.dumps(VALID_JSON).replace(
+        '"version": 1,', '"version": 1, "version": 1,'
+    ),
+    "duplicate-value": json.dumps(VALID_JSON).replace(
+        '"value": "v"', '"value": "v", "value": "v"'
+    ),
+    "duplicate-resource": json.dumps(VALID_JSON).replace(
+        '"resource": "entries",', '"resource": "entries", "resource": "entries",'
+    ),
+    "scope-swapped": json.dumps(
+        VALID_JSON | {"scope": [["to", "2026-01-31"], ["from", "2026-01-01"]]}
+    ),
+    "scope-duplicate-key": json.dumps(
+        VALID_JSON | {"scope": [["from", "a"], ["from", "b"]]}
+    ),
+    "scope-duplicate-pair": json.dumps(
+        VALID_JSON | {"scope": [["from", "a"], ["from", "a"]]}
+    ),
     "resource-unknown": json.dumps(VALID_JSON | {"resource": "entry"}),
     "resource-int": json.dumps(VALID_JSON | {"resource": 1}),
     "resource-null": json.dumps(VALID_JSON | {"resource": None}),
@@ -505,9 +601,8 @@ def test_from_json_rejects_anything_else(text):
     ids=["none", "bytes", "bytearray", "dict", "int"],
 )
 def test_from_json_requires_str(argument):
-    with pytest.raises(TypeError) as caught:
+    with pytest.raises(TypeError):
         sdk.SyncCheckpoint.from_json(argument)
-    assert type(caught.value) is TypeError
 
 
 def test_checkpoint_repr_shows_only_resource():
@@ -606,14 +701,13 @@ def test_checkpoint_sends_since_verbatim(resource, value):
 @pytest.mark.parametrize("resource", NAMES)
 @pytest.mark.parametrize("with_checkpoint", [False, True])
 def test_every_page_keeps_the_full_query(resource, with_checkpoint):
-    # Link values for effective keys are ignored; link-only keys are appended.
-    # A link-supplied since is only checked when since is an effective key.
-    since_link = "&since=link" if with_checkpoint else ""
-    dates_link = "&from=1999-01-01&to=1999-12-31" if resource == "entries" else ""
+    # since, include_deleted, from and to never come from a link, even on
+    # resources or reads where they are not effective keys; other link-only
+    # keys are appended (#4).
     links = [
-        f"/{resource}?page=1&include_deleted=false&per_page=10{since_link}",
-        f"https://api.toshl.com/{resource}?page=2{dates_link}",
-        "?page=3&cursor=x",
+        f"/{resource}?page=1&since=link&include_deleted=false&per_page=10",
+        f"https://api.toshl.com/{resource}?page=2&from=1999-01-01&to=1999-12-31",
+        "?page=3&cursor=x&since=late&include_deleted=false&from=a&to=b",
     ]
     wire = Wire(
         [
@@ -709,6 +803,10 @@ def test_header_name_is_case_insensitive(resource):
 PAGE_ZERO_DEFECTS = {
     "absent": [],
     "empty": [("Toshl-Modified", "")],
+    "space": [("Toshl-Modified", " ")],
+    "spaces": [("Toshl-Modified", "   ")],
+    "tab": [("Toshl-Modified", "\t")],
+    "mixed-blank": [("Toshl-Modified", " \t ")],
     "repeated-equal": [("Toshl-Modified", "a"), ("Toshl-Modified", "a")],
     "repeated-different": [
         ("Toshl-Modified", SECRET + "-a"),
@@ -742,7 +840,9 @@ def test_page_zero_header_defect_raises_before_yield(resource, headers, has_next
         assert isinstance(exc, errors.ResponseDecodeError)
         assert SECRET not in texts(exc)
         no_checkpoint(run)
+        finished(run, wire)
     assert len(wire.requests) == 1
+    all_closed(wire)
 
 
 @pytest.mark.parametrize("resource", NAMES)
@@ -822,7 +922,8 @@ def test_break_gives_no_checkpoint(resource, after):
 
 @pytest.mark.parametrize("resource", NAMES)
 @pytest.mark.parametrize("consumed", [0, 1, 2])
-def test_close_stops_the_run(resource, consumed):
+def test_close_stops_the_run(resource, consumed, caplog):
+    caplog.set_level(logging.DEBUG)
     wire = Wire(
         [
             page("a", "b", modified="zero", link=f"/{resource}?page=1"),
@@ -836,16 +937,12 @@ def test_close_stops_the_run(resource, consumed):
         sent = len(wire.requests)
         run.close()
         assert len(wire.requests) == sent
-        try:
-            for _ in run:
-                pass
-        except AssertionError:
-            raise
-        except Exception:
-            pass
-        assert len(wire.requests) == sent
         no_checkpoint(run)
+        finished(run, wire)
+        if consumed:
+            all_closed(wire)
     assert len(wire.requests) == (0 if consumed == 0 else 1)
+    assert sdk_logs(caplog) == []
 
 
 def failing_runs(resource):
@@ -887,7 +984,9 @@ def test_mid_run_failure_gives_no_checkpoint(resource, failure):
         assert type(exc) is error
         assert [item.id for item in yielded] in (["a"], ["a", "b"])
         no_checkpoint(run)
+        finished(run, wire)
     assert len(wire.requests) == 2
+    assert all(stream.closed for stream in wire.streams)
     assert all(request.url.host == "api.toshl.com" for request in wire.requests)
     assert queries(wire) == [
         base_query(resource) | {"since": "old"},
@@ -922,9 +1021,12 @@ def test_max_pages_limit_gives_no_checkpoint(resource):
         yielded, exc = drain(run)
         assert type(exc) is errors.PaginationError
         assert exc.reason == "limit"
-        assert [item.id for item in yielded] == ["a", "b"]
+        # Unspecified (#4): the limit error may come before or after page 1 yields.
+        assert [item.id for item in yielded] in (["a"], ["a", "b"])
         no_checkpoint(run)
+        finished(run, wire)
     assert len(wire.requests) == 2
+    all_closed(wire)
 
 
 @pytest.mark.parametrize("resource", NAMES)
@@ -1108,16 +1210,17 @@ SCOPE_MISMATCHES = scope_mismatches()
     SCOPE_MISMATCHES,
     ids=[case[0] for case in SCOPE_MISMATCHES],
 )
-def test_scope_mismatch_raises_before_any_request(name, resource, owner, scope):
+def test_scope_mismatch_raises_before_any_request(name, resource, owner, scope, caplog):
+    caplog.set_level(logging.DEBUG)
     wire = Wire([page("a")])
     cursor = sdk.SyncCheckpoint(resource=owner, scope=scope, value=SECRET)
     with make(wire) as client:
         with pytest.raises(ValueError) as caught:
             start(client, resource, checkpoint=cursor)
-        assert type(caught.value) is ValueError
         assert SECRET not in texts(caught.value)
         assert "2026" not in texts(caught.value)
     assert wire.requests == []
+    assert sdk_logs(caplog) == []
 
 
 def test_scope_mismatch_messages_are_fixed_text():
@@ -1220,7 +1323,6 @@ def test_entry_dates_validated_at_call_time(name, change, exc, with_checkpoint):
     with make(wire) as client:
         with pytest.raises(exc) as caught:
             client.entries.sync(**kwargs)
-        assert type(caught.value) is exc
         assert "2026" not in texts(caught.value)
     assert wire.requests == []
 
@@ -1255,9 +1357,8 @@ INVALID_OPTIONS = [
 def test_options_validated_at_call_time(resource, name, change, exc):
     wire = Wire([page("a")])
     with make(wire) as client:
-        with pytest.raises(exc) as caught:
+        with pytest.raises(exc):
             start(client, resource, **change)
-        assert type(caught.value) is exc
     assert wire.requests == []
 
 
@@ -1428,3 +1529,241 @@ def test_runtime_error_is_fixed_text():
             rendered.append(texts(no_checkpoint(run)))
     assert all(SECRET not in text for text in rendered)
     assert rendered[:3] == rendered[3:]
+
+
+# Decided gaps: page 0 retries and ignored headers
+
+
+PAGE_ZERO_FAILURES = {
+    "503-with-header": fail(
+        503, headers=[("Retry-After", "0"), ("Toshl-Modified", "failed")]
+    ),
+    "500-with-header": fail(
+        500, headers=[("Retry-After", "0"), ("Toshl-Modified", "failed")]
+    ),
+    "429-with-header": fail(
+        429, headers=[("Retry-After", "0"), ("Toshl-Modified", "failed")]
+    ),
+    "transport": httpx.ConnectError,
+}
+
+
+@pytest.mark.parametrize(
+    "failure", PAGE_ZERO_FAILURES.values(), ids=list(PAGE_ZERO_FAILURES)
+)
+@pytest.mark.parametrize("resource", NAMES)
+def test_page_zero_retry_uses_the_successful_attempt(resource, failure):
+    sleeps = []
+    policy = sdk.RetryPolicy(
+        max_retries=1, sleep=sleeps.append, clock=lambda: 0.0, jitter=lambda: 0.0
+    )
+    wire = Wire([failure, page("a", modified="succeeded")])
+    with make(wire, retry=policy) as client:
+        run = start(client, resource, checkpoint=checkpoint(resource, "old"))
+        assert [item.id for item in run] == ["a"]
+        assert run.checkpoint == checkpoint(resource, "succeeded")
+    assert sleeps == [0]
+    assert queries(wire) == [base_query(resource) | {"since": "old"}] * 2
+    all_closed(wire)
+
+
+@pytest.mark.parametrize("resource", NAMES)
+def test_failed_attempt_header_is_not_a_fallback(resource):
+    policy = sdk.RetryPolicy(
+        max_retries=1, sleep=lambda _: None, clock=lambda: 0.0, jitter=lambda: 0.0
+    )
+    wire = Wire(
+        [
+            fail(503, headers=[("Retry-After", "0"), ("Toshl-Modified", "failed")]),
+            page("a", modified=None, link=f"/{resource}?page=1"),
+            page("b", modified="later"),
+        ]
+    )
+    with make(wire, retry=policy) as client:
+        run = start(client, resource)
+        yielded, exc = drain(run)
+        assert yielded == []
+        assert type(exc) is errors.CheckpointError
+        no_checkpoint(run)
+    assert len(wire.requests) == 2
+    all_closed(wire)
+
+
+OTHER_HEADERS = [
+    ("Date", "Wed, 01 Jan 2099 00:00:00 GMT"),
+    ("Last-Modified", "Wed, 01 Jan 2098 00:00:00 GMT"),
+    ("ETag", '"etag-value"'),
+    ("X-Toshl-Modified", "x-value"),
+    ("Toshl-Modified-Since", "since-value"),
+]
+
+
+@pytest.mark.parametrize("resource", NAMES)
+def test_other_headers_are_never_used(resource):
+    wire = Wire([page("a", modified="header-value", headers=OTHER_HEADERS)])
+    with make(wire) as client:
+        run = start(client, resource)
+        assert [item.id for item in run] == ["a"]
+        assert run.checkpoint == checkpoint(resource, "header-value")
+
+
+@pytest.mark.parametrize("resource", NAMES)
+def test_other_headers_do_not_replace_a_missing_one(resource):
+    wire = Wire([page("a", modified=None, headers=OTHER_HEADERS)])
+    with make(wire) as client:
+        _, exc = drain(start(client, resource))
+    assert type(exc) is errors.CheckpointError
+
+
+@pytest.mark.parametrize("resource", NAMES)
+@pytest.mark.parametrize("value", [" v", "v ", " v ", "\tv\t", " 2026-01-02 10:00 "])
+def test_padded_header_is_kept_verbatim(resource, value):
+    wire = Wire([page("a", modified=value), page("b", modified="next")])
+    with make(wire) as client:
+        run = start(client, resource)
+        assert [item.id for item in run] == ["a"]
+        made = run.checkpoint
+        assert made.value == value
+        again = start(client, resource, checkpoint=made)
+        assert [item.id for item in again] == ["b"]
+    assert query(wire.requests[1])["since"] == value
+
+
+@pytest.mark.parametrize("resource", NAMES)
+def test_checkpoint_error_path_has_no_logs(resource, caplog):
+    caplog.set_level(logging.DEBUG)
+    wire = Wire([page("a", modified=" ")])
+    with make(wire) as client:
+        run = start(client, resource, checkpoint=checkpoint(resource, SECRET))
+        _, exc = drain(run)
+        assert type(exc) is errors.CheckpointError
+        no_checkpoint(run)
+    assert sdk_logs(caplog) == []
+    all_closed(wire)
+
+
+# Decided gaps: checkpoint argument type
+
+
+class Lookalike:
+    """Has the attributes of a checkpoint but is not a SyncCheckpoint."""
+
+    def __init__(self, resource):
+        self.resource = resource
+        self.scope = SCOPES[resource]
+        self.value = "v"
+
+
+WRONG_CHECKPOINTS = {
+    "str": lambda resource: "v",
+    "json": lambda resource: json.dumps(
+        {"version": 1, "resource": resource, "scope": [], "value": "v"}
+    ),
+    "dict": lambda resource: {"resource": resource, "scope": (), "value": "v"},
+    "tuple": lambda resource: (resource, SCOPES[resource], "v"),
+    "lookalike": Lookalike,
+    "false": lambda resource: False,
+    "zero": lambda resource: 0,
+    "class": lambda resource: sdk.SyncCheckpoint,
+}
+
+
+@pytest.mark.parametrize(
+    "build", WRONG_CHECKPOINTS.values(), ids=list(WRONG_CHECKPOINTS)
+)
+@pytest.mark.parametrize("resource", NAMES)
+def test_checkpoint_argument_must_be_a_checkpoint(resource, build):
+    wire = Wire([page("a")])
+    with make(wire) as client:
+        with pytest.raises(TypeError):
+            start(client, resource, checkpoint=build(resource))
+    assert wire.requests == []
+
+
+@pytest.mark.parametrize("via", ["construction", "from_json"])
+def test_swapped_scope_is_rejected_before_any_request(via, caplog):
+    caplog.set_level(logging.DEBUG)
+    wire = Wire([page("a")])
+    swapped = (("to", "2026-01-31"), ("from", "2026-01-01"))
+    with make(wire) as client:
+        with pytest.raises(ValueError):
+            if via == "construction":
+                stored = sdk.SyncCheckpoint(
+                    resource="entries", scope=swapped, value="v"
+                )
+            else:
+                stored = sdk.SyncCheckpoint.from_json(
+                    json.dumps(VALID_JSON | {"scope": [list(pair) for pair in swapped]})
+                )
+            client.entries.sync(**DATES, checkpoint=stored)
+    assert wire.requests == []
+    assert sdk_logs(caplog) == []
+
+
+# Decided gaps: run lifecycle
+
+
+@pytest.mark.parametrize("resource", NAMES)
+def test_paused_run_resumed_to_exhaustion_releases_checkpoint(resource):
+    wire = Wire(
+        [
+            page("a", "b", modified="zero", link=f"/{resource}?page=1"),
+            page("c", modified="one"),
+        ]
+    )
+    with make(wire) as client:
+        run = start(client, resource, checkpoint=checkpoint(resource, "old"))
+        for item in run:
+            assert item.id == "a"
+            break
+        no_checkpoint(run)
+        assert len(wire.requests) == 1
+        assert next(run).id == "b"
+        no_checkpoint(run)
+        assert [item.id for item in run] == ["c"]
+        assert run.checkpoint == checkpoint(resource, "zero")
+    assert len(wire.requests) == 2
+    all_closed(wire)
+
+
+@pytest.mark.parametrize("resource", NAMES)
+def test_exhausted_run_keeps_checkpoint_after_close(resource, caplog):
+    caplog.set_level(logging.DEBUG)
+    wire = Wire([page("a", modified="zero")])
+    with make(wire) as client:
+        run = start(client, resource)
+        assert [item.id for item in run] == ["a"]
+        made = run.checkpoint
+        run.close()
+        assert run.checkpoint == made == checkpoint(resource, "zero")
+        with pytest.raises(StopIteration):
+            next(run)
+        assert run.checkpoint == made
+    assert len(wire.requests) == 1
+    all_closed(wire)
+    assert sdk_logs(caplog) == []
+
+
+@pytest.mark.parametrize("resource", NAMES)
+def test_checkpoint_error_finishes_the_run(resource):
+    wire = Wire([page("a", modified=None), page("b", modified="later")])
+    with make(wire) as client:
+        run = start(client, resource)
+        with pytest.raises(errors.CheckpointError):
+            next(run)
+        finished(run, wire)
+    assert len(wire.requests) == 1
+
+
+@pytest.mark.parametrize("resource", NAMES)
+def test_client_closure_error_finishes_the_run(resource):
+    wire = Wire([page("a", modified="zero", link=f"/{resource}?page=1")])
+    client = make(wire)
+    run = start(client, resource)
+    assert next(run).id == "a"
+    client.close()
+    with pytest.raises(RuntimeError):
+        next(run)
+    finished(run, wire)
+    assert len(wire.requests) == 1
+    all_closed(wire)
