@@ -73,6 +73,54 @@ class CheckpointError(ResponseDecodeError):
         super().__init__("Toshl sync stopped: first page has no usable checkpoint.")
 
 
+class WriteResponseError(ResponseDecodeError):
+    """A write succeeded (2xx) but its response was unusable.
+
+    The change was applied; only the response or its ``Location`` could not be
+    used. ``status_code`` is the HTTP status and ``entry_id`` the entry ID when
+    it is verified, otherwise None. The message is fixed text and never
+    contains response data.
+    """
+
+    def __init__(self, status_code: int, entry_id: str | None = None) -> None:
+        self.status_code = status_code
+        self.entry_id = entry_id
+        super().__init__("Toshl write was applied but its response was unusable.")
+
+
+class UnsupportedEntryError(ToshlError):
+    """The entry cannot be updated or deleted safely by this SDK.
+
+    Raised before any write request is sent, for example for repeats,
+    transfers, deleted entries and entries with unknown fields. The message is
+    fixed text and never contains entry data.
+    """
+
+
+class WriteOutcomeUnknown(ToshlError):
+    """A write request may or may not have been applied.
+
+    ``method`` is ``"POST"``, ``"PUT"`` or ``"DELETE"``, ``entry_id`` the entry
+    ID (None for create) and ``transport_error`` the underlying HTTPX or OS
+    exception, which is not chained. Its ``request`` carries the Authorization
+    header, so never log it wholesale. The write is never retried: re-read the
+    entry before acting. This is deliberately not a ``ConnectionError`` or
+    ``TimeoutError``, so read-retry handlers cannot swallow it.
+    """
+
+    def __init__(
+        self,
+        method: Literal["POST", "PUT", "DELETE"],
+        entry_id: str | None,
+        *,
+        transport_error: Exception,
+    ) -> None:
+        self.method = method
+        self.entry_id = entry_id
+        self.transport_error = transport_error
+        super().__init__("Toshl write outcome is unknown; re-read before acting.")
+
+
 class HTTPError(ToshlError):
     """An unsuccessful HTTP status with optional API details.
 
@@ -116,7 +164,11 @@ class ValidationError(HTTPError):
 
 
 class ConflictError(HTTPError):
-    """The request conflicted with server state (409)."""
+    """The request conflicted with server state (409).
+
+    After a conflicting entry write, re-read the entry, then rebuild the
+    request from the fresh read with ``EntryUpdate.from_entry``.
+    """
 
 
 class RateLimitError(HTTPError):
@@ -124,4 +176,8 @@ class RateLimitError(HTTPError):
 
 
 class ServerError(HTTPError):
-    """The API returned a server failure (5xx)."""
+    """The API returned a server failure (5xx).
+
+    On a write (entry create, update or delete) a 5xx is not proof that
+    nothing was applied: re-read before deciding whether to repeat it.
+    """
