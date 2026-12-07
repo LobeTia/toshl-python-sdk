@@ -1,0 +1,79 @@
+name: SDK CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sdk-ci-${{ github.ref }}
+  cancel-in-progress: true
+# QA/PM pins this after independent test review. Contributors must not edit it.
+env:
+  ACCEPTANCE_TEST_COMMIT: ''
+  PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+jobs:
+  validate:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.14']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Check contribution boundaries
+        env:
+          TASK_BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          git diff --check
+          test -s AGENT.md
+          test -s AGENTS.md
+          if [[ "$TASK_BRANCH" == impl/* ]]; then
+            test -n "$ACCEPTANCE_TEST_COMMIT"
+            git diff --exit-code "$ACCEPTANCE_TEST_COMMIT" HEAD -- tests
+            git diff --exit-code origin/main HEAD -- .github AGENT.md AGENTS.md
+          fi
+      - name: Determine package readiness
+        id: package
+        run: |
+          if [[ -f pyproject.toml ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          elif [[ -d tests || -d src ]]; then
+            echo 'Tests/source exist but package is missing; the test-first stage is expected to fail here.' >&2
+            exit 1
+          else
+            echo 'Planning/bootstrap only: no SDK validation claimed.'
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install validation tooling
+        if: steps.package.outputs.ready == 'true'
+        run: python -m pip install build twine pytest pytest-socket 'httpx>=0.27,<1' ruff mypy
+      - name: Build and install distribution
+        if: steps.package.outputs.ready == 'true'
+        run: |
+          python -m build
+          python -m twine check dist/*
+          python -m pip install dist/*.whl
+      - name: Lint and type check
+        if: steps.package.outputs.ready == 'true'
+        run: |
+          ruff check --isolated src
+          ruff format --check --isolated src
+          mypy --strict --ignore-missing-imports src/toshl_sdk
+      - name: Run independent acceptance tests
+        if: steps.package.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          test -n "$ACCEPTANCE_TEST_COMMIT"
+          mkdir -p "$RUNNER_TEMP/approved-suite"
+          git archive "$ACCEPTANCE_TEST_COMMIT" tests | tar -x -C "$RUNNER_TEMP/approved-suite"
+          cd "$RUNNER_TEMP"
+          python -m pytest -p pytest_socket -c /dev/null --confcutdir="$RUNNER_TEMP/approved-suite/tests" --disable-socket "$RUNNER_TEMP/approved-suite/tests"
