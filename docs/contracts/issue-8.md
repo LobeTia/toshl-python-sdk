@@ -126,6 +126,8 @@ Amounts, descriptions, tags, IDs, dates, `modified`, custom data, bodies and Loc
 
 - Whether a given validation failure is TypeError or ValueError, where this contract does not name it.
 - delete of an entry whose pre-read is a tombstone.
+- The value of `WriteResponseError.entry_id` for update errors.
+- How delete treats a non-empty 2xx body (it still returns None or raises WriteResponseError).
 
 - JSON key order and whitespace.
 - Whether Toshl accepts the nested read-only subfields that are not documented.
