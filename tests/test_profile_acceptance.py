@@ -9,7 +9,7 @@ import httpx
 import pytest
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
-from toshl_sdk import Profile, ToshlClient, errors
+from toshl_sdk import Profile, RetryPolicy, ToshlClient, errors
 
 TOKEN = "synthetic-token-7af39"
 EMAIL = "private-person@example.invalid"
@@ -295,8 +295,11 @@ def test_status_mapping_no_retry_and_safe_errors(status, error_name, json_body, 
     transport = RecordingTransport(
         status=status, content=body, headers={"Retry-After": "0"}
     )
+    # Issue #2: these statuses are retryable, so the one-request check needs
+    # the no-retry policy. Other statuses keep the default policy.
+    retry = RetryPolicy(max_retries=0) if status in (429, 500, 502, 503) else None
     with caplog.at_level(logging.DEBUG):
-        with ToshlClient(token=TOKEN, transport=transport) as client:
+        with ToshlClient(token=TOKEN, transport=transport, retry=retry) as client:
             with pytest.raises(getattr(errors, error_name)) as caught:
                 client.me.get()
     error = caught.value
@@ -368,8 +371,10 @@ def test_transport_failures_are_wrapped_without_retries_or_leaks(
         )
 
     transport = RecordingTransport(handler=fail)
+    # Issue #2: transport failures are retryable; keep M1a's one-request check.
+    retry = RetryPolicy(max_retries=0)
     with caplog.at_level(logging.DEBUG):
-        with ToshlClient(token=TOKEN, transport=transport) as client:
+        with ToshlClient(token=TOKEN, transport=transport, retry=retry) as client:
             with pytest.raises(getattr(errors, sdk_error)) as caught:
                 client.me.get()
     assert isinstance(caught.value, errors.ToshlError)
