@@ -76,10 +76,24 @@ The implementation author adds `examples/sync.py`. It shows tags (or entries) sy
 - `since` combined with entry date bounds: sent together, nothing filtered locally, reconciliation by periodic full read.
 - Lossless sync is not promised. The promise is no checkpoint without full consumption, safe replay and expected duplicates.
 
+- Page 0 retries: the checkpoint is the `Toshl-Modified` of the page-0 response that succeeded; failed attempts are ignored. A `Date` or any other header is never used.
+- A `Toshl-Modified` value that is empty or whitespace-only counts as missing (CheckpointError). Any other value is kept verbatim, including surrounding whitespace.
+- Sync requests never take `since`, `include_deleted`, `from` or `to` from a Link target; other link-only keys follow #4. A full read therefore never sends `since`.
+- `sync(checkpoint=...)` with anything other than a `SyncCheckpoint` or None raises TypeError before any request. `per_page` follows #3 (non-bool int, 10..500).
+- `SyncCheckpoint` construction: `value` is required; `scope` must be a tuple of 2-tuples of strings (TypeError for other types, including lists), sorted by key with unique keys (ValueError otherwise). The same rules apply in `from_json`. Construction does not tie scope to resource; a mismatch is detected by `sync()` as ValueError, including the same pairs in another order.
+- `from_json`: `version` must be the JSON integer 1 (`1.0`, `true`, `"1"` are ValueError); duplicate keys raise ValueError; surrounding JSON whitespace is allowed.
+- Run lifecycle: a run that raised an error or was closed is finished. Further `next()` raises StopIteration without a request, and `checkpoint` raises RuntimeError forever. A run that was merely paused (the caller stopped calling `next()`) and is later consumed to exhaustion releases its checkpoint. An exhausted run keeps its checkpoint, including after `close()`.
+- Every response stream is closed after success, error and `close()`.
+- No log records on any logger other than `httpx` and `httpcore`, on every path including CheckpointError, scope mismatch and close.
+- Where the contract says only "raises RuntimeError" or "raises ValueError", subclasses are acceptable; tests use isinstance.
+
 ## Unspecified
 
 - Exact `to_json` whitespace and key order (tests parse the JSON).
 - Server behavior for stale or rejected `since` values; it surfaces as the M1a HTTPError.
 - Whether `SyncRun` exposes page metadata.
+- Which error wins when several arguments are invalid at once.
+- Whether a closed client raises RuntimeError from `sync()` or from the first `next()`.
+- Carried over from #4: whether a PaginationError (including `limit`) is raised before or after its page is yielded.
 
 Verified primary references: [sync: Toshl-Modified, since, include_deleted](https://developer.toshl.com/docs/sync/), [API overview: pagination, modified](https://developer.toshl.com/docs/), [caching](https://developer.toshl.com/docs/caching/), [list entries](https://developer.toshl.com/docs/entries/list/), [accounts list](https://developer.toshl.com/docs/accounts/list/), [categories list](https://developer.toshl.com/docs/categories/list/), [tags list](https://developer.toshl.com/docs/tags/list/). The docs say nothing about pagination, date bounds or header consistency during sync.
