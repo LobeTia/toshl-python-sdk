@@ -22,3 +22,6 @@ dist/
 build/
 *.egg-info/
 .DS_Store
+
+# Local Claude Code instructions
+CLAUDE.local.md
