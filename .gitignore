@@ -1,0 +1,24 @@
+# Credentials and local financial data
+.env
+.env.*
+!.env.example
+/secrets/
+/data/
+/exports/
+*.sqlite
+*.sqlite3
+*.db
+# Python and tools
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+.DS_Store
