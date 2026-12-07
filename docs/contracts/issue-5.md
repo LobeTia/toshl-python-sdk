@@ -81,6 +81,8 @@ QA/PM rulings on the test author's gaps (tests/ACCEPTANCE-5.md) and the test rev
 - Filter sequences must be real sequences: sets, dicts and other non-sequence iterables raise TypeError.
 - Get IDs travel as exactly one path segment that percent-decodes back to the literal ID. The exact escaping of characters such as `!` is unspecified; tests must not demand it.
 - No SDK call emits log records on any logger other than `httpx` and `httpcore`.
+- `Entry` may define dataclass fields beyond those listed, but never `name`, `type`, `ids`, `import` or any field this contract leaves in `extra`.
+- Strings inside response ID lists (`tags`, `split.children`) may be empty or whitespace; they are kept as sent.
 - `scope entries:r` is documented in the `client.entries` docstring; QA/PM checks it, not the tests.
 
 ## Unspecified
@@ -89,3 +91,5 @@ Nothing here is promised, and tests must not assert it.
 
 - Which error wins when several arguments are invalid at once.
 - Whether the SDK mutates decoded input data (not observable black-box).
+- Carried over from #4: whether a PaginationError is raised before or after its page is yielded; whether whitespace, control-character, backslash, bad-page and several-next defects report `malformed` or `unsafe`; and `list_page`'s `next_page` for duplicate link keys or several next targets.
+- The sign of an integer `-0` token.
