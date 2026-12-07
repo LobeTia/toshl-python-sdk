@@ -16,17 +16,35 @@ The test author writes only tests and a requirements-to-tests report under tests
 
 The implementation author writes production code and packaging only. Tests, test configuration, CI, and these instructions are immutable to that role. Do not skip, xfail, deselect, monkeypatch away, or weaken acceptance checks. Do not add pytest plugins/conftest hooks, test-aware behavior, or alternate implementations on CI. Report a suspected test defect to QA/PM. Only QA/PM may fix it with an explanation and a new frozen baseline.
 
+Integration for a feature with new tests: main's required checks run the pinned tests, so new tests cannot land on main before the code that passes them. The test author pushes a test/<issue>-<topic> branch from main and opens no PR. QA/PM reviews and freezes its head commit T. The implementation author branches impl/<issue>-<topic> from T, pushes it, and opens no PR. QA/PM checks locally that `git diff T <impl-head> -- tests .github AGENT.md AGENTS.md CLAUDE.md` is empty, then pushes the implementation history on a qa/<issue>-<topic> branch with one extra commit that sets .github/acceptance-test-commit to T, and opens that PR. For a qa/ PR that changes the pin, the Contribution boundaries workflow requires T to be in the branch history and tests/ at the PR head to equal tests/ at T. impl/ PRs to main remain for implementation-only changes under the current pin.
+
 GitHub CI runs the approved tests from the commit pinned in .github/acceptance-test-commit, independently of implementation-branch test files. Passing CI is evidence, not proof: QA/PM must review behavior, diff, and test coverage. Do not claim process isolation is a security sandbox; the agents share machine credentials, so independent review and pinned tests remain necessary.
 
 ## GitHub issue tracking
 
 GitHub issues are the source of truth for additional work: https://github.com/LobeTia/toshl-python-sdk/issues. Select one issue before starting; include its number in the branch/task and PR. Record scope, dependencies, acceptance criteria, test baseline, validation, and completion in that issue. Do not silently expand scope or start the whole roadmap. QA/PM updates issue status after review. Current backlog: #2 retries, #3 account/category/tag reads, #4 pagination, #5 entries, #6 incremental sync, #7 additional reads, #8 writes, #9 async, #10 OAuth, #11 releases.
 
+## Selected issue #2: bounded read retries and rate-limit metadata
+
+This contract supersedes the M1a rule that each call makes exactly one HTTP request. Everything else in M1a stays in force. `RetryPolicy(max_retries=0)` reproduces M1a's one-request behavior, and M1a tests that assert a single request must use it.
+
+- Export `RetryPolicy` and `RateLimit` at package root. `ToshlClient` gains a keyword `retry: RetryPolicy | None = None`; None means `RetryPolicy()` defaults.
+- `RetryPolicy` is a frozen, keyword-only dataclass: `max_retries: int = 2`, `initial_backoff: float = 0.5`, `max_backoff: float = 8.0`, `wait_budget: float = 30.0`, `sleep: Callable[[float], None] = time.sleep`, `clock: Callable[[], float] = time.time` (epoch seconds), `jitter: Callable[[], float] = random.random` (returns a value in [0, 1]). `max_retries` must be an int and not a bool (TypeError otherwise) and non-negative (ValueError). The three durations must be finite, non-negative real numbers, not bools (TypeError for wrong types, ValueError for negative or non-finite values). Validation happens at construction, before any network access.
+- A call makes at most `1 + max_retries` HTTP requests. It retries only after an HTTPX connection or timeout failure (the M1a ConnectionError and TimeoutError cases) or an HTTP 429, 500, 502, 503 or 504 response. Nothing else is retried: other 4xx including 401, 403, 404, 400 and 409, 501, other 5xx, 3xx, non-200 2xx, and decode failures of a 200 response. Only GET requests exist today; future mutations are never retried by default.
+- Delay before retry number k (k = 1, 2, ...): if the failed response carries a valid `Retry-After`, use it. A valid value is either a non-negative integer of delta-seconds, or an HTTP-date, converted to `max(0, date - clock())`. Otherwise use `jitter() * min(max_backoff, initial_backoff * 2 ** (k - 1))`. Call `sleep(delay)` exactly once per retry, even when the delay is 0, and never sleep after the final attempt.
+- Wait budget: the delays slept within one call must not exceed `wait_budget` in total. If the next delay would exceed the remaining budget, do not sleep and do not retry: raise the current attempt's error immediately.
+- When retries are exhausted or stopped, raise the error that M1a would raise for the last attempt, with the same type and attributes. Each response is closed before the next attempt. A closed client raises RuntimeError without any request or retry. Retries apply equally to owned and injected clients.
+- `HTTPError.retry_after: float | None` is the parsed `Retry-After` delay of that response in seconds (HTTP-dates are converted with the policy clock, never negative), and None when the header is absent or invalid.
+- `RateLimit` is a frozen dataclass with `limit: int | None` and `remaining: int | None`, parsed from `X-RateLimit-Limit` and `X-RateLimit-Remaining` (Toshl documents no reset header). Only non-negative decimal integer strings are valid; anything else gives None for that field. `client.rate_limit: RateLimit | None` is None before any response. It is updated from every HTTP response received, including error responses and attempts that are retried: set to the parsed `RateLimit` when at least one of the two headers is valid, otherwise None. Do not hardcode quota values.
+- No logs by default, still. The privacy rules apply to `RetryPolicy` and `RateLimit` reprs too.
+
+Source contract: https://developer.toshl.com/docs/ (rate limiting) and RFC 9110 section 10.2.3 (Retry-After).
+
 ## Completed foundation M1a
 
 M1a was accepted in PR #1 with 113 passing independent tests on Python 3.11 and 3.14. Test baseline: d7c3df1675c6032b5ee421c585dcf015815dd7cc. The following contract remains the foundation until QA/PM explicitly updates it for a selected issue. In particular, issue #2 must revise the one-request contract while retaining a configurable no-retry mode.
 
-Implement the package and authenticated profile-read vertical slice from milestone 1. This is a subset of milestone 1: retries, pagination, broader resources, OAuth, and writes are deferred. For this item each call makes exactly one HTTP request; do not silently implement retries.
+Implement the package and authenticated profile-read vertical slice from milestone 1. This is a subset of milestone 1: retries, pagination, broader resources, OAuth, and writes are deferred. For this item each call made exactly one HTTP request; issue #2 above replaces that rule.
 
 Public contract:
 
