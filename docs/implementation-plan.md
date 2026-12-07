@@ -126,6 +126,6 @@ Acceptance criteria: reproducible build instructions, clean-environment installa
 
 ## Next implementation session
 
-Select one GitHub issue. Issue #2 completes bounded retries and rate-limit metadata; issues #3 and #4 begin resource coverage and pagination. Follow AGENT.md: independent test author, QA/PM review and frozen baseline, then a different implementation author. Do not implement the whole roadmap in one session.
+Select one GitHub issue. Issue #2 completes bounded retries and rate-limit metadata; issues #3 and #4 begin resource coverage and pagination. Follow AGENTS.md: independent test author, QA/PM review and frozen baseline, then a different implementation author. Do not implement the whole roadmap in one session.
 
 Rationale and source links: [Research and decisions](research.md).

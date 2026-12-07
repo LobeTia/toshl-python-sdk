@@ -9,7 +9,7 @@ The first implementation supports authenticated profile reads through `ToshlClie
 The first feature passed 113 independently authored acceptance tests, with GitHub CI passing on Python 3.11 and 3.14. Tests were frozen before a separate agent implemented the SDK. No live Toshl account calls were made.
 
 - [GitHub issues](https://github.com/LobeTia/toshl-python-sdk/issues) track all additional work, including acceptance criteria and dependencies.
-- [Contributor instructions](AGENT.md) define role separation, branch rules, the public contract, and validation commands.
+- [Contributor instructions](AGENTS.md) define role separation, branch rules, the public contract, and validation commands.
 - [Implementation plan](docs/implementation-plan.md) describes the longer-term architecture and milestones.
 - [Research and decisions](docs/research.md) records primary sources and design rationale.
 - [First implementation PR](https://github.com/LobeTia/toshl-python-sdk/pull/1) records validation and review evidence.
