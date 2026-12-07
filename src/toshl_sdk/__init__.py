@@ -1,6 +1,14 @@
 """Unofficial typed Toshl Finance SDK."""
 
 from . import errors
+from ._budget_models import (
+    Budget,
+    BudgetHistory,
+    BudgetRecurrence,
+    Summary,
+    SummaryTotals,
+    SupportedCurrency,
+)
 from ._client import ToshlClient
 from ._entry_models import (
     Entry,
@@ -18,6 +26,9 @@ from ._sync import SyncCheckpoint, SyncRun
 
 __all__ = [
     "Account",
+    "Budget",
+    "BudgetHistory",
+    "BudgetRecurrence",
     "Category",
     "Currency",
     "Entry",
@@ -29,6 +40,9 @@ __all__ = [
     "Profile",
     "RateLimit",
     "RetryPolicy",
+    "Summary",
+    "SummaryTotals",
+    "SupportedCurrency",
     "SyncCheckpoint",
     "SyncRun",
     "Tag",

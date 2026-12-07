@@ -65,6 +65,15 @@ def _query(
     return params
 
 
+def _segment(id: str) -> str:
+    """Validate a resource ID and encode it as exactly one path segment."""
+    if not isinstance(id, str):
+        raise TypeError("Resource ID must be a string.")
+    if not id.strip() or id in (".", ".."):
+        raise ValueError("Invalid resource ID.")
+    return quote(id, safe="")
+
+
 def _put(params: dict[str, str], key: str, value: str | None) -> None:
     if value is not None:
         params[key] = value
@@ -77,11 +86,7 @@ class _ReadResource(Generic[_Model]):
         self._model = model
 
     def _get(self, id: str) -> _Model:
-        if not isinstance(id, str):
-            raise TypeError("Resource ID must be a string.")
-        if not id.strip() or id in (".", ".."):
-            raise ValueError("Invalid resource ID.")
-        data = self._transport.get(self._path + "/" + quote(id, safe=""))
+        data = self._transport.get(self._path + "/" + _segment(id))
         return self._parse(data)
 
     def _parse(self, data: object) -> _Model:

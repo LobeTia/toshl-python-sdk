@@ -11,7 +11,7 @@ from .errors import CheckpointError
 
 _T = TypeVar("_T")
 
-_RESOURCES = ("accounts", "categories", "tags", "entries")
+_RESOURCES = ("accounts", "categories", "tags", "entries", "budgets")
 _OMITTED = frozenset({"page", "per_page", "since", "include_deleted"})
 _KEYS = {"version", "resource", "scope", "value"}
 _BAD_JSON = "Invalid sync checkpoint JSON."

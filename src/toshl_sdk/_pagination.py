@@ -151,10 +151,30 @@ def _relations(fields: list[str]) -> dict[str, list[str]]:
     return grouped
 
 
+def _remove_dots(path: str) -> str:
+    """RFC 3986 section 5.2.4: drop ``.`` and ``..`` segments of a merged path."""
+    output: list[str] = []
+    segments = path.split("/")
+    for index, segment in enumerate(segments):
+        last = index == len(segments) - 1
+        if segment == ".":
+            if last:
+                output.append("")
+        elif segment == "..":
+            if len(output) > 1:
+                output.pop()
+            if last:
+                output.append("")
+        else:
+            output.append(segment)
+    return "/".join(output)
+
+
 def _resolve(target: str, path: str, query: str) -> _Resolved:
     """Resolve against https://api.toshl.com<path>?<query> (RFC 3986 5.2.2).
 
-    Dot segments are deliberately kept so the raw path comparison stays strict.
+    Dot segments of a relative path are removed as RFC 3986 requires; an absolute
+    path or URL is compared raw, so the path comparison stays strict.
     """
     match = _REFERENCE.fullmatch(target)
     if match is None:  # unreachable: every string matches the appendix B pattern
@@ -167,7 +187,7 @@ def _resolve(target: str, path: str, query: str) -> _Resolved:
     if not ref_path:
         return _SCHEME, _HOST, path, query if ref_query is None else ref_query, fragment
     if not ref_path.startswith("/"):
-        ref_path = path[: path.rfind("/") + 1] + ref_path
+        ref_path = _remove_dots(path[: path.rfind("/") + 1] + ref_path)
     return _SCHEME, _HOST, ref_path, ref_query, fragment
 
 

@@ -1,0 +1,407 @@
+"""Read-only budgets, budget history, currencies and the user summary."""
+
+import builtins
+import datetime
+from collections.abc import Iterator, Sequence
+
+from ._budget_models import (
+    Budget,
+    BudgetHistory,
+    Summary,
+    SupportedCurrency,
+    _parse_budget,
+    _parse_currencies,
+    _parse_history,
+    _parse_summary,
+)
+from ._entries import _day, _filter
+from ._pagination import Page, _check_max_pages, _Paginator
+from ._resources import _put, _query, _ReadResource, _segment, _text
+from ._sync import SyncCheckpoint, SyncRun
+from ._transport import _Transport
+
+
+def _flag(value: bool | None) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, bool):
+        raise TypeError("Query flag requires a boolean.")
+    return "true" if value else "false"
+
+
+def _range(from_date: datetime.date, to_date: datetime.date) -> dict[str, str]:
+    start = _day(from_date)
+    end = _day(to_date)
+    if from_date > to_date:
+        raise ValueError("from_date must not be after to_date.")
+    return {"from": start, "to": end}
+
+
+class _Budgets(_ReadResource[Budget]):
+    """Budgets; every read requires Toshl permission ``budgets:r``."""
+
+    def __init__(self, transport: _Transport) -> None:
+        super().__init__(transport, "/budgets", Budget)
+
+    def _parse(self, data: object) -> Budget:
+        return _parse_budget(data)
+
+    def get(self, id: str) -> Budget:
+        """Read one budget; requires ``budgets:r``. ID is a literal segment."""
+        return self._get(id)
+
+    def list(
+        self,
+        *,
+        from_date: datetime.date,
+        to_date: datetime.date,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        tags: Sequence[str] | None = None,
+        categories: Sequence[str] | None = None,
+        accounts: Sequence[str] | None = None,
+        search: str | None = None,
+        parent: str | None = None,
+        expand: bool | None = None,
+        has_problem: bool | None = None,
+        one_iteration_only: bool | None = None,
+    ) -> builtins.list[Budget]:
+        """Read one page; requires ``budgets:r``. Does not follow Link headers."""
+        return self._list(
+            self._params(
+                from_date=from_date,
+                to_date=to_date,
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                tags=tags,
+                categories=categories,
+                accounts=accounts,
+                search=search,
+                parent=parent,
+                expand=expand,
+                has_problem=has_problem,
+                one_iteration_only=one_iteration_only,
+            )
+        )
+
+    def list_page(
+        self,
+        *,
+        from_date: datetime.date,
+        to_date: datetime.date,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        tags: Sequence[str] | None = None,
+        categories: Sequence[str] | None = None,
+        accounts: Sequence[str] | None = None,
+        search: str | None = None,
+        parent: str | None = None,
+        expand: bool | None = None,
+        has_problem: bool | None = None,
+        one_iteration_only: bool | None = None,
+    ) -> Page[Budget]:
+        """Read one page with metadata; requires ``budgets:r``. Never follows links."""
+        return self._list_page(
+            self._params(
+                from_date=from_date,
+                to_date=to_date,
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                tags=tags,
+                categories=categories,
+                accounts=accounts,
+                search=search,
+                parent=parent,
+                expand=expand,
+                has_problem=has_problem,
+                one_iteration_only=one_iteration_only,
+            )
+        )
+
+    def iter_pages(
+        self,
+        *,
+        from_date: datetime.date,
+        to_date: datetime.date,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        tags: Sequence[str] | None = None,
+        categories: Sequence[str] | None = None,
+        accounts: Sequence[str] | None = None,
+        search: str | None = None,
+        parent: str | None = None,
+        expand: bool | None = None,
+        has_problem: bool | None = None,
+        one_iteration_only: bool | None = None,
+        max_pages: int = 10_000,
+    ) -> Iterator[Page[Budget]]:
+        """Lazily follow safe next links from ``page``; requires ``budgets:r``."""
+        return self._iter_pages(
+            self._params(
+                from_date=from_date,
+                to_date=to_date,
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                tags=tags,
+                categories=categories,
+                accounts=accounts,
+                search=search,
+                parent=parent,
+                expand=expand,
+                has_problem=has_problem,
+                one_iteration_only=one_iteration_only,
+            ),
+            max_pages,
+        )
+
+    def iter_all(
+        self,
+        *,
+        from_date: datetime.date,
+        to_date: datetime.date,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        tags: Sequence[str] | None = None,
+        categories: Sequence[str] | None = None,
+        accounts: Sequence[str] | None = None,
+        search: str | None = None,
+        parent: str | None = None,
+        expand: bool | None = None,
+        has_problem: bool | None = None,
+        one_iteration_only: bool | None = None,
+        max_pages: int = 10_000,
+    ) -> Iterator[Budget]:
+        """Lazily yield every item of ``iter_pages`` in server order."""
+        return self._iter_all(
+            self._params(
+                from_date=from_date,
+                to_date=to_date,
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                tags=tags,
+                categories=categories,
+                accounts=accounts,
+                search=search,
+                parent=parent,
+                expand=expand,
+                has_problem=has_problem,
+                one_iteration_only=one_iteration_only,
+            ),
+            max_pages,
+        )
+
+    def sync(
+        self,
+        *,
+        from_date: datetime.date,
+        to_date: datetime.date,
+        checkpoint: SyncCheckpoint | None = None,
+        per_page: int = 200,
+        max_pages: int = 10_000,
+    ) -> SyncRun[Budget]:
+        """Incremental read of changed and deleted budgets; needs ``budgets:r``."""
+        return self._sync(
+            self._params(
+                from_date=from_date,
+                to_date=to_date,
+                per_page=per_page,
+                include_deleted=True,
+            ),
+            checkpoint,
+            max_pages,
+        )
+
+    def _params(
+        self,
+        *,
+        from_date: datetime.date,
+        to_date: datetime.date,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        tags: Sequence[str] | None = None,
+        categories: Sequence[str] | None = None,
+        accounts: Sequence[str] | None = None,
+        search: str | None = None,
+        parent: str | None = None,
+        expand: bool | None = None,
+        has_problem: bool | None = None,
+        one_iteration_only: bool | None = None,
+    ) -> dict[str, str]:
+        bounds = _range(from_date, to_date)
+        params = _query(page, per_page, since, include_deleted, None)
+        params.update(bounds)
+        _put(params, "tags", _filter(tags))
+        _put(params, "categories", _filter(categories))
+        _put(params, "accounts", _filter(accounts))
+        _put(params, "search", _text(search))
+        _put(params, "parent", _text(parent, nonblank=True))
+        _put(params, "expand", _flag(expand))
+        _put(params, "has_problem", _flag(has_problem))
+        _put(params, "one_iteration_only", _flag(one_iteration_only))
+        return params
+
+
+class _BudgetHistory:
+    """Budget history; every read requires Toshl permission ``budgets:r``."""
+
+    def __init__(self, transport: _Transport) -> None:
+        self._transport = transport
+
+    def list(
+        self,
+        budget_id: str,
+        *,
+        to_date: datetime.date,
+        from_date: datetime.date | None = None,
+        page: int = 0,
+        per_page: int = 200,
+    ) -> builtins.list[BudgetHistory]:
+        """Read one page; requires ``budgets:r``. Does not follow Link headers."""
+        paginator = self._pages(budget_id, to_date, from_date, page, per_page)
+        return paginator.page().items
+
+    def list_page(
+        self,
+        budget_id: str,
+        *,
+        to_date: datetime.date,
+        from_date: datetime.date | None = None,
+        page: int = 0,
+        per_page: int = 200,
+    ) -> Page[BudgetHistory]:
+        """Read one page with metadata; requires ``budgets:r``. Never follows links."""
+        return self._pages(budget_id, to_date, from_date, page, per_page).page()
+
+    def iter_pages(
+        self,
+        budget_id: str,
+        *,
+        to_date: datetime.date,
+        from_date: datetime.date | None = None,
+        page: int = 0,
+        per_page: int = 200,
+        max_pages: int = 10_000,
+    ) -> Iterator[Page[BudgetHistory]]:
+        """Lazily follow safe next links from ``page``; requires ``budgets:r``."""
+        paginator = self._pages(budget_id, to_date, from_date, page, per_page)
+        _check_max_pages(max_pages)
+        return paginator.pages(max_pages)
+
+    def iter_all(
+        self,
+        budget_id: str,
+        *,
+        to_date: datetime.date,
+        from_date: datetime.date | None = None,
+        page: int = 0,
+        per_page: int = 200,
+        max_pages: int = 10_000,
+    ) -> Iterator[BudgetHistory]:
+        """Lazily yield every item of ``iter_pages`` in server order."""
+        paginator = self._pages(budget_id, to_date, from_date, page, per_page)
+        _check_max_pages(max_pages)
+        return paginator.items(max_pages)
+
+    def _pages(
+        self,
+        budget_id: str,
+        to_date: datetime.date,
+        from_date: datetime.date | None,
+        page: int,
+        per_page: int,
+    ) -> _Paginator[BudgetHistory]:
+        segment = _segment(budget_id)
+        end = _day(to_date)
+        start = None if from_date is None else _day(from_date)
+        if from_date is not None and from_date > to_date:
+            raise ValueError("from_date must not be after to_date.")
+        params = _query(page, per_page, None, None, None)
+        _put(params, "from", start)
+        params["to"] = end
+        return _Paginator(
+            self._transport,
+            "/budgets/" + segment + "/history",
+            params,
+            _parse_history,
+        )
+
+
+class _Currencies:
+    """Supported currencies; requires Toshl permission ``entries:r``."""
+
+    def __init__(self, transport: _Transport) -> None:
+        self._transport = transport
+
+    def list(
+        self,
+        *,
+        currencies: Sequence[str] | None = None,
+        since: str | None = None,
+        types: str | None = None,
+    ) -> builtins.list[SupportedCurrency]:
+        """Read all supported currencies; requires ``entries:r``. Not paginated."""
+        params: dict[str, str] = {}
+        _put(params, "currencies", _filter(currencies))
+        _put(params, "since", _text(since, nonblank=True))
+        _put(
+            params,
+            "types",
+            _text(types, choices=("fiat", "commodity", "crypto", "deprecated")),
+        )
+        return _parse_currencies(self._transport.get("/currencies", params))
+
+
+class _Summary:
+    """Summary of a date range; requires ``entries:r``, ``budgets:r``, ``accounts:r``."""
+
+    def __init__(self, transport: _Transport) -> None:
+        self._transport = transport
+
+    def get(
+        self,
+        *,
+        from_date: datetime.date,
+        to_date: datetime.date,
+        currency: str | None = None,
+        accounts: Sequence[str] | None = None,
+        categories: Sequence[str] | None = None,
+        tags: Sequence[str] | None = None,
+        locations: Sequence[str] | None = None,
+        exclude_categories: Sequence[str] | None = None,
+        exclude_tags: Sequence[str] | None = None,
+        exclude_locations: Sequence[str] | None = None,
+        search: str | None = None,
+    ) -> Summary:
+        """Read GET /me/summary; needs ``entries:r``, ``budgets:r``, ``accounts:r``.
+
+        ``currency`` only asks the server to compute; the SDK converts nothing.
+        """
+        params = _range(from_date, to_date)
+        _put(params, "currency", _text(currency, nonblank=True))
+        _put(params, "accounts", _filter(accounts))
+        _put(params, "categories", _filter(categories))
+        _put(params, "tags", _filter(tags))
+        _put(params, "locations", _filter(locations))
+        _put(params, "!categories", _filter(exclude_categories))
+        _put(params, "!tags", _filter(exclude_tags))
+        _put(params, "!locations", _filter(exclude_locations))
+        _put(params, "search", _text(search))
+        return _parse_summary(self._transport.get("/me/summary", params))
