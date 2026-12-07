@@ -1,5 +1,6 @@
 """Read resources, local query validation and lazy pagination."""
 
+import builtins
 from collections.abc import Iterator, Sequence
 from typing import Generic, TypeVar, cast
 from urllib.parse import quote
@@ -122,7 +123,7 @@ class _Accounts(_ReadResource[Account]):
         include_deleted: bool | None = None,
         ids: Sequence[str] | None = None,
         status: str | None = None,
-    ) -> list[Account]:
+    ) -> builtins.list[Account]:
         """Read one page; requires ``accounts:r``. Does not follow Link headers."""
         return self._list(
             self._params(
@@ -240,7 +241,7 @@ class _Categories(_ReadResource[Category]):
         ids: Sequence[str] | None = None,
         type: str | None = None,
         search: str | None = None,
-    ) -> list[Category]:
+    ) -> builtins.list[Category]:
         """Read one page; requires ``categories:r``. Does not follow Link headers."""
         return self._list(
             self._params(
@@ -369,7 +370,7 @@ class _Tags(_ReadResource[Tag]):
         used_with_tags: Sequence[str] | None = None,
         used_with_tags_min: int | None = None,
         used_with_categories: Sequence[str] | None = None,
-    ) -> list[Tag]:
+    ) -> builtins.list[Tag]:
         """Read one page; requires ``tags:r``. Empty categories selects unlinked tags.
 
         Sequences preserve order and duplicates; no Link headers are followed.
