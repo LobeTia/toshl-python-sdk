@@ -1,0 +1,10 @@
+# Validation tooling for CI, pinned so a new release cannot break CI on an
+# unchanged branch. Bump deliberately on a qa/ branch. HTTPX is not listed: it
+# comes from the built wheel's own dependency range.
+build==1.6.1
+mypy==2.4.1
+packaging==26.4
+pytest==9.2.0
+pytest-socket==0.8.1
+ruff==0.17.6
+twine==7.0.0

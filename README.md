@@ -14,4 +14,8 @@ The first feature passed 113 independently authored acceptance tests, with GitHu
 - [Research and decisions](docs/research.md) records primary sources and design rationale.
 - [First implementation PR](https://github.com/LobeTia/toshl-python-sdk/pull/1) records validation and review evidence.
 
-Database storage, dashboards, and financial analysis belong in consuming applications. Never commit credentials or personal financial data. Licensing and package-release preparation are tracked in [issue #11](https://github.com/LobeTia/toshl-python-sdk/issues/11).
+Database storage, dashboards, and financial analysis belong in consuming applications. Never commit credentials or personal financial data. Package-release preparation is tracked in [issue #11](https://github.com/LobeTia/toshl-python-sdk/issues/11).
+
+## License
+
+Copyright (C) 2026 Mattia Lobertini. Licensed under the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`); see [LICENSE](LICENSE).

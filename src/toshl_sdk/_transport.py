@@ -25,6 +25,7 @@ def _decode(content: bytes) -> object:
 
 def _http_error(response: httpx.Response) -> errors.HTTPError:
     error_id = None
+    description = None
     fields: list[dict[str, object]] = []
     try:
         data = _decode(response.content)
@@ -34,6 +35,9 @@ def _http_error(response: httpx.Response) -> errors.HTTPError:
         identifier = data.get("id")
         if isinstance(identifier, str):
             error_id = identifier
+        text = data.get("description")
+        if isinstance(text, str):
+            description = text
         raw_fields = data.get("fields")
         if isinstance(raw_fields, list):
             fields = [item for item in raw_fields if isinstance(item, dict)]
@@ -46,7 +50,7 @@ def _http_error(response: httpx.Response) -> errors.HTTPError:
         409: errors.ConflictError,
         429: errors.RateLimitError,
     }.get(status, errors.ServerError if 500 <= status < 600 else errors.HTTPError)
-    return error_type(status, error_id=error_id, fields=fields)
+    return error_type(status, error_id=error_id, description=description, fields=fields)
 
 
 class _Transport:
@@ -96,10 +100,14 @@ class _Transport:
             response = self._client.send(
                 request, auth=self._auth, follow_redirects=False
             )
-        except httpx.TimeoutException:
-            raise errors.TimeoutError("Toshl request timed out.") from None
-        except httpx.RequestError:
-            raise errors.ConnectionError("Toshl request failed.") from None
+        except httpx.TimeoutException as exc:
+            raise errors.TimeoutError(
+                "Toshl request timed out.", transport_error=exc
+            ) from None
+        except httpx.RequestError as exc:
+            raise errors.ConnectionError(
+                "Toshl request failed.", transport_error=exc
+            ) from None
         try:
             if not 200 <= response.status_code < 300:
                 raise _http_error(response)
