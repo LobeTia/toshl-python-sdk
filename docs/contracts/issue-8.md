@@ -115,6 +115,7 @@ Amounts, descriptions, tags, IDs, dates, `modified`, custom data, bodies and Loc
 - Transport failures: only ConnectError, ConnectTimeout and PoolTimeout mean not sent. Every other failure is WriteOutcomeUnknown, whatever the HTTP status: any other httpx exception, including UnsupportedProtocol, ProxyError and failures while reading a response body, and any OSError.
 - Writes update `client.rate_limit` from any response received. A Retry-After on a write error is parsed into `retry_after` but never causes a sleep or retry.
 - WriteResponseError, UnsupportedEntryError and WriteOutcomeUnknown are raised without chaining (`__cause__` None, context suppressed), so no body or request is reachable through the exception chain. WriteOutcomeUnknown keeps `transport_error` as in M1a.
+- For update errors, `WriteResponseError.entry_id` is the request's entry ID, including when the response carries another id.
 - Docstrings for the scope, the ServerError caveat and the 409 guidance are checked by QA/PM, not by tests.
 
 - A full PUT through `from_entry` only. There is no merge-style patch (milestone 4).
@@ -126,7 +127,6 @@ Amounts, descriptions, tags, IDs, dates, `modified`, custom data, bodies and Loc
 
 - Whether a given validation failure is TypeError or ValueError, where this contract does not name it.
 - delete of an entry whose pre-read is a tombstone.
-- The value of `WriteResponseError.entry_id` for update errors.
 - How delete treats a non-empty 2xx body (it still returns None or raises WriteResponseError).
 
 - JSON key order and whitespace.
