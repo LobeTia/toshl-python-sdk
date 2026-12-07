@@ -1,0 +1,87 @@
+# Issue #25: category and tag writes
+
+Create, update and delete of categories and tags on the #8 write machinery. Excluded: merge, sums, bulk, changing `custom` or `name_override` on update. M1a to #8 stay in force; #8 rules apply unless replaced here.
+
+## Methods
+
+Scopes `categories:rw` and `tags:rw` are documented, not checked.
+
+- `client.categories.create(request: CategoryCreate) -> CategoryCreated`: POST /categories.
+- `client.categories.update(request: CategoryUpdate) -> Category | None`: PUT /categories/<id>.
+- `client.categories.delete(id: str, *, confirm_linked_effects: bool) -> None`: GET, then DELETE /categories/<id>.
+- `client.tags.create(request: TagCreate) -> TagCreated`, `update(request: TagUpdate) -> Tag | None` and `delete(id, *, confirm_linked_effects)`, on /tags the same way.
+
+IDs follow #3. No query string is sent.
+
+## Request models
+
+All six are exported at the package root, frozen, with private reprs, and validate at construction like #8.
+
+- `CategoryCreate(*, name: str, type: str, custom: Mapping[str, object] | None = None)`.
+- `TagCreate(*, name: str, type: str, category: str | None = None, custom: ... = None)`.
+- `CategoryUpdate.from_category(category, *, name, type)` and `TagUpdate.from_tag(tag, *, name, type, category)`. Direct construction raises TypeError. An omitted keyword keeps the read value. `None` on `name` or `type` raises ValueError; `None` on a tag's `category` clears it.
+- `CategoryCreated(id, category: Category | None)` and `TagCreated(id, tag: Tag | None)`.
+- Validation: `name` a nonblank str of at most 255 characters; `type` exactly `expense` or `income`; `category` a nonblank str; `custom` per #8.
+- `from_category` and `from_tag` raise the new `errors.UnsupportedResourceError(ToshlError)`, sending nothing, when the record:
+  - has `deleted` true or lacks a nonblank `modified`;
+  - has a read `type` other than `expense` or `income` that is not changed;
+  - lacks `name` after the changes;
+  - is a tag with `meta_tag` true;
+  - has an extra key outside `name_override`, `extra`, `counts`, plus `count` and `meta_tag` for tags.
+
+## Wire body
+
+- Create sends `name`, `type`, and, when set, `category` and `extra` (from `custom`).
+- Update sends `id`, `modified` verbatim, `name`, `type`, and, when read or set, `category`, raw `name_override` and raw `extra`.
+- Update never sends the read-only `deleted`, `counts`, `count` or `meta_tag`.
+- A cleared field is omitted; JSON null is never sent for a top-level field.
+
+## Responses
+
+- Any 2xx is success. Docs: create 201 with Location, update 200 with the body, delete 204.
+- Location rules are those of #8 with prefixes `https://api.toshl.com/categories/` and `/categories/`, or `.../tags/` and `/tags/`. A Location that names the other resource is unusable.
+- Bodies parse as #3 models.
+- `WriteResponseError` and `WriteOutcomeUnknown` are reused. Their `entry_id` carries the category or tag ID under the #8 rules.
+
+## Delete and linked effects
+
+The docs say only "Some related data is updated asynchronously". What happens to entries in a deleted category, to tags whose primary category it was, to budgets, or to entries carrying a deleted tag is undocumented. Delete is therefore supported only with explicit acknowledgement:
+
+- `confirm_linked_effects` must be exactly `True`. Omitted raises TypeError; any other value raises ValueError. No request is sent.
+- The docstring states that linked effects are undocumented and applied server-side, maybe asynchronously.
+- Delete then pre-reads under RetryPolicy (#3 get). It raises `UnsupportedResourceError`, sending no DELETE, for a category whose `type` is not `expense` or `income`, or for a tag with `meta_tag` true. A pre-read whose `id` differs raises ResponseDecodeError.
+
+## Errors, retries, privacy
+
+#8 applies unchanged: one request per write, no sleep, the not-sent classification, 400/404/409/429/5xx mapping, no exception chaining, and `rate_limit` updates. Names, IDs, `modified`, category links, custom data, bodies and Location values never appear in any str or repr. No logs, output or warnings.
+
+## Acceptance
+
+- Coverage, per resource:
+  - create: exact bodies, omitted optionals, each validation failure with no request, 201 with or without a body, hostile, mismatched or cross-resource Location;
+  - update: verbatim `id`, `modified`, `name_override` and `extra`; read-only exclusion; clearing a tag's `category`; each refusal; direct construction failing; 200 and 204;
+  - delete: missing, False and non-bool confirmation; system and meta-tag refusals; pre-read id mismatch; pre-read retries; 200 and 204;
+  - errors, transport classification, unusable 2xx, privacy, lifecycle, closure.
+- All existing tests at the pinned baseline stay unchanged. The test author adds only `tests/test_category_tag_writes_acceptance.py` and `tests/ACCEPTANCE-25.md`.
+- No live mutation tests.
+
+## Decided gaps
+
+- WriteResponseError and WriteOutcomeUnknown gain a `resource_id: str | None` attribute: the ID of the written record for every resource (None when unverified, as in #8). For entries it equals `entry_id`, which stays for compatibility. Category and tag errors set `resource_id`; their `entry_id` is None.
+
+- The 255 name limit comes from the create and update pages. The resource pages say 100; the server may answer 400.
+- The category resource page marks `counts` read/write, but every subfield is read-only, so `counts` is never sent.
+- The tag example shows `count` and `"deleted": 0`; both are read as in #3, and `count` is never sent.
+- `custom` cannot be changed on update. Read `extra` goes back verbatim, keeping the #8 rule that updates are built only from a read model.
+- The confirmation flag is chosen over excluding delete: it keeps the API symmetric and makes an undocumented effect an explicit caller decision.
+- Category type `system` and meta tags are refused because writes accept only `expense` or `income` and `meta_tag` is undocumented.
+
+## Unspecified
+
+- Server effects of delete on entries, tags and budgets.
+- Whether a tag's `type` must match its category's type.
+- Whether changing a category `type` is accepted.
+- TypeError versus ValueError where not named; error precedence; JSON key order.
+- How delete treats a pre-read tombstone or a non-empty 2xx body.
+
+Verified primary references: [category fields](https://developer.toshl.com/docs/categories/), [create category](https://developer.toshl.com/docs/categories/create/), [update category](https://developer.toshl.com/docs/categories/update/), [delete category](https://developer.toshl.com/docs/categories/delete/), [tag fields](https://developer.toshl.com/docs/tags/), [create tag](https://developer.toshl.com/docs/tags/create/), [update tag](https://developer.toshl.com/docs/tags/update/), [delete tag](https://developer.toshl.com/docs/tags/delete/), [API overview](https://developer.toshl.com/docs/), [errors](https://developer.toshl.com/docs/errors/).
