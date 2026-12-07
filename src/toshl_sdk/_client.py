@@ -7,6 +7,7 @@ import httpx
 
 from ._profile import Profile, _parse_profile
 from ._rate_limit import RateLimit
+from ._resources import _Accounts, _Categories, _Tags
 from ._retry import RetryPolicy
 from ._transport import _Transport
 
@@ -17,7 +18,7 @@ class _MeResource:
 
     def get(self) -> Profile:
         """Read the authenticated profile; requires Toshl permission ``user:r``."""
-        return _parse_profile(self._transport.get_profile())
+        return _parse_profile(self._transport.get("/me"))
 
 
 class ToshlClient:
@@ -47,6 +48,9 @@ class ToshlClient:
             raise TypeError("retry must be a RetryPolicy or None.")
         self._transport = _Transport(token, http_client, transport, timeout, retry)
         self.me = _MeResource(self._transport)
+        self.accounts = _Accounts(self._transport)
+        self.categories = _Categories(self._transport)
+        self.tags = _Tags(self._transport)
 
     @property
     def rate_limit(self) -> RateLimit | None:

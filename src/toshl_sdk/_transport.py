@@ -105,13 +105,13 @@ class _Transport:
         if self._closed:
             raise RuntimeError("Toshl client is closed.")
 
-    def get_profile(self) -> object:
+    def get(self, path: str, params: dict[str, str] | None = None) -> object:
         policy = self._retry
         waited = 0.0
         retry_number = 0
         while True:
             try:
-                return self._get_profile_once()
+                return self._get_once(path, params)
             except errors.ToshlError as error:
                 if retry_number >= policy.max_retries or not _is_retryable(error):
                     raise
@@ -129,12 +129,13 @@ class _Transport:
                 policy.sleep(delay)
                 waited += delay
 
-    def _get_profile_once(self) -> object:
+    def _get_once(self, path: str, params: dict[str, str] | None) -> object:
         self.check_open()
         # Construct independently of injected client defaults (URL, query, auth).
         request = httpx.Request(
             "GET",
-            "https://api.toshl.com/me",
+            "https://api.toshl.com" + path,
+            params=params,
             headers={
                 "Accept": "application/vnd.toshl+json; version=1, application/json"
             },
@@ -157,7 +158,7 @@ class _Transport:
             if not 200 <= response.status_code < 300:
                 raise _http_error(response, self._retry.clock)
             if response.status_code != 200:
-                raise errors.ResponseDecodeError("Expected HTTP 200 for profile.")
+                raise errors.ResponseDecodeError("Expected HTTP 200 for resource.")
             return _decode(response.content)
         finally:
             response.close()
