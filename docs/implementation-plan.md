@@ -1,6 +1,6 @@
 # Toshl Python SDK implementation plan
 
-Build a small, typed SDK for reliable access to Toshl financial data. The current delivery is a private repository and this plan. All implementation milestones below are pending.
+Build a small, typed SDK for reliable access to Toshl financial data. The repository is now public. M1a (package and profile-read foundation) is complete in PR #1; the rest of the milestones below remain planned. GitHub issues #2–#11 are the source of truth for additional work.
 
 ## Scope and proposed interface
 
@@ -122,10 +122,10 @@ Acceptance criteria: sync/async behavior parity, cancellation cleanup, refresh c
 
 Depends on the milestones selected for a release; broad endpoint coverage is not a prerequisite. Maintain a coverage list and changelog. Use 0.x versions while interfaces evolve, call out breaking changes, and adopt a stable compatibility policy for 1.0. Include migration notes for public API or Python-support changes.
 
-Acceptance criteria: reproducible build instructions, clean-environment installation, documented supported Python versions, tested examples, dependency review, and no credentials or private fixtures in artifacts. Keep releases private until public distribution is explicitly requested; choose a license and verify package-name availability before publishing. Do not add a public publishing workflow now.
+Acceptance criteria: reproducible build instructions, clean-environment installation, documented supported Python versions, tested examples, dependency review, and no credentials or private fixtures in artifacts. The repository is public; obtain explicit authorization before package publication; choose a license and verify package-name availability before publishing. Do not add a public publishing workflow now.
 
 ## Next implementation session
 
-Implement milestone 1 only. First confirm package versions and the interpreter matrix, then deliver the mocked profile-read vertical slice with passing CI. Toshl credentials are unnecessary for that milestone. Review its public interface before adding the larger resource surface.
+Select one GitHub issue. Issue #2 completes bounded retries and rate-limit metadata; issues #3 and #4 begin resource coverage and pagination. Follow AGENT.md: independent test author, QA/PM review and frozen baseline, then a different implementation author. Do not implement the whole roadmap in one session.
 
 Rationale and source links: [Research and decisions](research.md).

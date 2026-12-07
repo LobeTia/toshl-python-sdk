@@ -2,7 +2,7 @@
 
 ## Product and scope
 
-Build an unofficial, typed Python SDK for Toshl Finance. Read docs/implementation-plan.md and docs/research.md before contributing. The SDK handles API transport and resource models; consuming applications own databases, analysis, and financial records. The repository stays private.
+Build an unofficial, typed Python SDK for Toshl Finance. Read docs/implementation-plan.md and docs/research.md before contributing. The SDK handles API transport and resource models; consuming applications own databases, analysis, and financial records. The repository is public as authorized by the owner. Never commit credentials or personal financial records; public package publication is a separate release decision.
 
 ## Independent test and implementation workflow
 
@@ -18,7 +18,13 @@ The implementation author writes production code and packaging only. Tests, test
 
 GitHub CI runs the approved tests from a pinned commit independently of implementation-branch test files. Passing CI is evidence, not proof: QA/PM must review behavior, diff, and test coverage. Do not claim process isolation is a security sandbox; the agents share machine credentials, so independent review and pinned tests remain necessary.
 
-## First selected item M1a
+## GitHub issue tracking
+
+GitHub issues are the source of truth for additional work: https://github.com/LobeTia/toshl-python-sdk/issues. Select one issue before starting; include its number in the branch/task and PR. Record scope, dependencies, acceptance criteria, test baseline, validation, and completion in that issue. Do not silently expand scope or start the whole roadmap. QA/PM updates issue status after review. Current backlog: #2 retries, #3 account/category/tag reads, #4 pagination, #5 entries, #6 incremental sync, #7 additional reads, #8 writes, #9 async, #10 OAuth, #11 releases.
+
+## Completed foundation M1a
+
+M1a was accepted in PR #1 with 113 passing independent tests on Python 3.11 and 3.14. Test baseline: d7c3df1675c6032b5ee421c585dcf015815dd7cc. The following contract remains the foundation until QA/PM explicitly updates it for a selected issue. In particular, issue #2 must revise the one-request contract while retaining a configurable no-retry mode.
 
 Implement the package and authenticated profile-read vertical slice from milestone 1. This is a subset of milestone 1: retries, pagination, broader resources, OAuth, and writes are deferred. For this item each call makes exactly one HTTP request; do not silently implement retries.
 

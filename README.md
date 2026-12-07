@@ -1,14 +1,17 @@
 # Toshl Python SDK
 
-An unofficial Python SDK for Toshl Finance, planned for personal finance integrations.
+An unofficial typed Python SDK for Toshl Finance. The repository is public; no PyPI release has been published.
 
-**Status: planning only.** No SDK features or installable package exist yet. The repository is private; implementation will proceed in later iterations.
+The first implementation supports authenticated profile reads through `ToshlClient.me.get()`, typed profile data, exact Decimal values in unknown JSON fields, structured errors, explicit timeouts, redirect prevention, and client cleanup. Python 3.11 or newer is required. Accounts, entries, pagination, retries, writes, and OAuth are future work.
 
-- [Implementation plan](docs/implementation-plan.md): architecture, public interface, milestones, and acceptance criteria.
-- [Research and decisions](docs/research.md): primary sources, SDK practices, and Toshl constraints.
+## Quality and contribution workflow
 
-The first usable release will read profiles, accounts, categories, tags, and entries. SQLite storage, dashboards, and financial analysis belong in consuming applications.
+The first feature passed 113 independently authored acceptance tests, with GitHub CI passing on Python 3.11 and 3.14. Tests were frozen before a separate agent implemented the SDK. No live Toshl account calls were made.
 
-Repository: https://github.com/LobeTia/toshl-python-sdk
+- [GitHub issues](https://github.com/LobeTia/toshl-python-sdk/issues) track all additional work, including acceptance criteria and dependencies.
+- [Contributor instructions](AGENT.md) define role separation, branch rules, the public contract, and validation commands.
+- [Implementation plan](docs/implementation-plan.md) describes the longer-term architecture and milestones.
+- [Research and decisions](docs/research.md) records primary sources and design rationale.
+- [First implementation PR](https://github.com/LobeTia/toshl-python-sdk/pull/1) records validation and review evidence.
 
-No credentials or personal financial records belong in this repository. Licensing and public package publication will be decided before public distribution.
+Database storage, dashboards, and financial analysis belong in consuming applications. Never commit credentials or personal financial data. Licensing and package-release preparation are tracked in [issue #11](https://github.com/LobeTia/toshl-python-sdk/issues/11).
