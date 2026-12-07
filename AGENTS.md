@@ -14,6 +14,7 @@ Each issue's acceptance contract lives in docs/contracts/. Read every contract b
 - [Issue #4: safe lazy pagination and page metadata](docs/contracts/issue-4.md)
 - [Issue #5: typed entry reads and date filters](docs/contracts/issue-5.md)
 - [Issue #6: incremental reads and checkpoints](docs/contracts/issue-6.md)
+- [Issue #7: budgets, currencies and the user summary](docs/contracts/issue-7.md)
 
 Only QA/PM edits AGENTS.md, CLAUDE.md and docs/contracts/. Every other role treats them as read-only.
 
@@ -52,7 +53,7 @@ README and other user documentation are not updated per issue; QA/PM refreshes t
 
 ## GitHub issue tracking
 
-GitHub issues are the source of truth for additional work: https://github.com/LobeTia/toshl-python-sdk/issues. Include the issue number in the branch and PR. Do not silently expand scope or start the whole roadmap. Current backlog: #6 incremental sync, #7 additional reads, #8 writes, #9 async, #10 OAuth, #11 releases.
+GitHub issues are the source of truth for additional work: https://github.com/LobeTia/toshl-python-sdk/issues. Include the issue number in the branch and PR. Do not silently expand scope or start the whole roadmap. Current backlog: #7 additional reads, #8 writes, #9 async, #10 OAuth, #11 releases.
 
 ## Engineering practices
 
