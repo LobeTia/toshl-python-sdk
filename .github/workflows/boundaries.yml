@@ -56,6 +56,14 @@ jobs:
               fi
               ;;
             qa/*)
+              if grep -qx '.github/acceptance-test-commit' <<<"$changed"; then
+                pin="$(git show "$HEAD_SHA:.github/acceptance-test-commit" | tr -d '[:space:]')"
+                test -n "$pin"
+                git merge-base --is-ancestor "$pin" "$HEAD_SHA" \
+                  || fail "The new pin $pin is not in this branch's history."
+                git diff --exit-code "$pin" "$HEAD_SHA" -- tests \
+                  || fail "tests/ must match the newly pinned commit $pin."
+              fi
               echo "qa/ branch: QA/PM changes, reviewed by the owner before merge."
               ;;
             *)
