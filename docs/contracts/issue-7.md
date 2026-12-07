@@ -68,6 +68,19 @@ The implementation author adds `examples/budgets.py`: one month's budgets with r
 - `types` takes one value: the docs say "a specific type".
 - The currency `rate`/`main_rate` on budgets are stored values, not a feed. The summary `currency` argument asks the server to compute; the SDK converts nothing.
 
+- Wire names follow the docs: budget history sends `from` and `to`; `has_problem`, `one_iteration_only` and the summary `currency` use the same names on the wire as in Python.
+- `budget_id` on `budget_history` methods is the first parameter, positional or keyword.
+- Only the listed methods are part of this contract; whether a resource also has other methods (for example `budget_history.get`) is unspecified.
+- New models may define dataclass fields beyond those listed, but never a field this contract leaves in `extra` (`problem`, `median`, `byday`, `bymonthday`, `bysetpos`).
+- The #5 rulings apply to every new model: empty strings in ID lists are kept; money accepts any finite JSON number and keeps its exact digits, exponent and sign (including `-0.0`); integer fields accept JSON integer tokens only; one malformed element rejects the whole response and iterators yield nothing from that page; the legacy 0/1 form applies only to `deleted`.
+- `Summary.budget` follows the full Budget rules, including legacy `deleted`.
+- An empty currency key (`{"": {...}}`) raises ResponseDecodeError.
+- Link path equality is exact on the raw encoded path, as in #4: `%e9` versus `%E9` and `%61` versus `a` are different paths and unsafe.
+- 403 raises PermissionDeniedError without retry on every request, including a later page of an iteration. A `Retry-After` on a 403 is still parsed into `retry_after` per #2, and still causes no retry.
+- Amounts are never converted: the summary `currency` argument only goes on the wire, and budget `rate`/`main_rate` never change `limit`, `amount` or any other value.
+- A budget sync checkpoint whose scope pairs are in another order is a scope mismatch (ValueError), per #6.
+- "No logs" also means no stdout or stderr output and no Python warnings from SDK calls.
+
 ## Unspecified
 
 - The currency of summary amounts when `currency` is omitted.
