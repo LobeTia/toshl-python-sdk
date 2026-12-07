@@ -44,12 +44,18 @@ One issue, one branch, one PR.
 
 README and other user documentation are not updated per issue; QA/PM refreshes them at the end of the implementation loop.
 
+## Test budget and depth
+
+- Shared behavior is tested once, in depth, in the issue that introduces it: transport, retries, errors, privacy, logging, pagination, sync and write safety. Later issues that reuse it test it on one representative method at full depth; every other resource or method gets a few smoke cases plus the rules specific to it. Do not re-run shared grids across every resource.
+- Budget per issue: at most 150 test functions and 600 collected cases. Exceeding it needs a written justification in the ACCEPTANCE-<n>.md report, naming the cases and the defect class each extra group would catch. The test reviewer flags redundant parametrization as a finding.
+- scripts/validate.sh fails when acceptance-test branch coverage of toshl_sdk falls below 95%. Coverage, not case count, is the measure of breadth.
+
 ## Automated checks
 
 - **Contribution boundaries** (runs from main's copy of boundaries.yml, so a branch cannot edit it):
   - Branch prefixes: `qa/` for issue work; `test/` (tests/ only) and `impl/` (no tests/, .github/, AGENTS.md, CLAUDE.md or docs/contracts/) for single-role fixes under the current pin; `dependabot/` (only .github/ci-requirements.txt and .github/workflows/). Anything else fails.
   - On a `qa/` PR that changes the pin to T: T must be in the branch history and tests/ at the head must equal tests/ at T.
-- **Validate**: one job on Python 3.14 runs scripts/validate.sh against the pinned tests, with lint and type checks that target Python 3.11.
+- **Validate**: one job on Python 3.14 runs scripts/validate.sh against the pinned tests, with lint and type checks that target Python 3.11 and a 95% branch-coverage floor.
 - **Weekly**: Python 3.11, 3.12, 3.13 and 3.14, plus the minimum supported HTTPX, every Monday and on demand. Not a merge gate; a failure becomes an issue.
 - main requires a PR and the Validate and Contribution boundaries checks. No force pushes or deletion.
 

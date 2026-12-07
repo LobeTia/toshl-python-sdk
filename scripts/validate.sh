@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Single validation entry point for CI and every agent role.
 #   scripts/validate.sh [--python PATH] [--tests DIR] [--httpx VERSION] [--verbose]
+# Fails if acceptance-test branch coverage of toshl_sdk drops below 95%.
 # Builds the wheel and sdist, installs the wheel into a fresh venv with the
 # pinned tools, lints and type-checks for Python 3.11, runs the acceptance
 # tests from a copy outside the checkout with sockets disabled, and runs any
@@ -15,6 +16,7 @@ python=python3
 tests=""
 httpx_version=""
 verbose=0
+coverage_floor=95
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --python) python="$2"; shift 2 ;;
@@ -74,8 +76,15 @@ run "$venv/mypy" --strict --python-version 3.11 src/toshl_sdk
 step "acceptance tests"
 cp -R "$tests" "$work/tests"
 cd "$work"
-run env PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 "$venv/python" -m pytest -q --tb=short -rfE \
+run env PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 COVERAGE_FILE="$work/.coverage" \
+  "$venv/python" -m coverage run --branch --source=toshl_sdk -m pytest -q --tb=short -rfE \
   -p pytest_socket -c /dev/null --rootdir="$work" --confcutdir="$work/tests" --disable-socket "$work/tests"
+
+step "coverage"
+# Branch coverage of the installed package by the acceptance tests. The floor
+# guards against losing coverage when tests are trimmed or code grows untested.
+run env COVERAGE_FILE="$work/.coverage" "$venv/python" -m coverage report \
+  --fail-under="$coverage_floor" --skip-covered --show-missing
 
 shopt -s nullglob
 examples=("$repo"/examples/*.py)
