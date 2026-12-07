@@ -248,7 +248,7 @@ class _Paginator(Generic[_T]):
     """Resource-agnostic pages of a JSON array resource at ``path``.
 
     ``query`` is the effective query, including ``page``; ``parse`` turns one
-    array element into a model. Requests and retries go through ``_Transport``.
+    array element into a model; link keys in ``ignore`` are never taken over. Requests and retries go through ``_Transport``.
     """
 
     def __init__(
@@ -257,11 +257,13 @@ class _Paginator(Generic[_T]):
         path: str,
         query: dict[str, str],
         parse: Callable[[object], _T],
+        ignore: frozenset[str] = frozenset(),
     ) -> None:
         self._transport = transport
         self._path = path
         self._query = query
         self._parse = parse
+        self._ignore = ignore
 
     def page(self) -> Page[_T]:
         """Fetch the requested page only; Link targets are never followed."""
@@ -298,7 +300,7 @@ class _Paginator(Generic[_T]):
         """Effective filters win: replace only page, append unknown link keys."""
         query = dict(self._query, page=str(link.page))
         for key, value in link.extra:
-            if key not in self._query:
+            if key not in self._query and key not in self._ignore:
                 query[key] = value
         return query
 
