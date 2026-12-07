@@ -80,7 +80,7 @@ The implementation author adds `examples/sync.py`. It shows tags (or entries) sy
 - A `Toshl-Modified` value that is empty or whitespace-only counts as missing (CheckpointError). Any other value is kept verbatim, including surrounding whitespace.
 - Sync requests never take `since`, `include_deleted`, `from` or `to` from a Link target; other link-only keys follow #4. A full read therefore never sends `since`.
 - `sync(checkpoint=...)` with anything other than a `SyncCheckpoint` or None raises TypeError before any request. `per_page` follows #3 (non-bool int, 10..500).
-- `SyncCheckpoint` construction: `value` is required; `scope` must be a tuple of 2-tuples of strings (TypeError for other types, including lists), sorted by key with unique keys (ValueError otherwise). The same rules apply in `from_json`. Construction does not tie scope to resource; a mismatch is detected by `sync()` as ValueError, including the same pairs in another order.
+- `SyncCheckpoint` construction: `value` is required; `scope` must be a tuple of 2-tuples of strings (TypeError for other types, including lists), sorted by key in Python string (code point) order with unique keys (ValueError otherwise). Because construction rejects unsorted scopes, a swapped-order mismatch may be reported by construction or by `sync()`. The same rules apply in `from_json`. Construction does not tie scope to resource; a mismatch is detected by `sync()` as ValueError, including the same pairs in another order.
 - `from_json`: `version` must be the JSON integer 1 (`1.0`, `true`, `"1"` are ValueError); duplicate keys raise ValueError; surrounding JSON whitespace is allowed.
 - Run lifecycle: a run that raised an error or was closed is finished. Further `next()` raises StopIteration without a request, and `checkpoint` raises RuntimeError forever. A run that was merely paused (the caller stopped calling `next()`) and is later consumed to exhaustion releases its checkpoint. An exhausted run keeps its checkpoint, including after `close()`.
 - Every response stream is closed after success, error and `close()`.
@@ -93,6 +93,7 @@ The implementation author adds `examples/sync.py`. It shows tags (or entries) sy
 - Server behavior for stale or rejected `since` values; it surfaces as the M1a HTTPError.
 - Whether `SyncRun` exposes page metadata.
 - Which error wins when several arguments are invalid at once.
+- Behavior of calling `SyncRun.close()` more than once.
 - Whether a closed client raises RuntimeError from `sync()` or from the first `next()`.
 - Carried over from #4: whether a PaginationError (including `limit`) is raised before or after its page is yielded.
 
