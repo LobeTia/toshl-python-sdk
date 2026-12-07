@@ -1,0 +1,54 @@
+name: Weekly compatibility
+# Full interpreter matrix and the minimum supported HTTPX. Not a merge gate:
+# a failure opens an issue.
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  matrix:
+    name: Python ${{ matrix.python }}${{ matrix.httpx && format(' / httpx {0}', matrix.httpx) || '' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13', '3.14']
+        include:
+          - python: '3.11'
+            httpx: '0.27.0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Export the approved acceptance tests
+        run: |
+          set -euo pipefail
+          pin="$(tr -d '[:space:]' < .github/acceptance-test-commit)"
+          mkdir -p "$RUNNER_TEMP/approved"
+          git archive "$pin" tests | tar -x -C "$RUNNER_TEMP/approved"
+      - name: Validate
+        env:
+          HTTPX_VERSION: ${{ matrix.httpx }}
+        run: |
+          set -euo pipefail
+          args=(--python python --tests "$RUNNER_TEMP/approved/tests")
+          if [[ -n "$HTTPX_VERSION" ]]; then args+=(--httpx "$HTTPX_VERSION"); fi
+          scripts/validate.sh "${args[@]}"
+  report:
+    name: Report failure
+    needs: matrix
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: gh issue create --repo "$GITHUB_REPOSITORY" --title "Weekly compatibility run failed" --body "See $RUN_URL"
