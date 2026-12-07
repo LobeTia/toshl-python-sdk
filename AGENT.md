@@ -2,7 +2,7 @@
 
 ## Product and scope
 
-Build an unofficial, typed Python SDK for Toshl Finance. Read docs/implementation-plan.md and docs/research.md before contributing. The SDK handles API transport and resource models; consuming applications own databases, analysis, and financial records. The repository is public as authorized by the owner. Never commit credentials or personal financial records; public package publication is a separate release decision.
+Build an unofficial, typed Python SDK for Toshl Finance. Read docs/implementation-plan.md and docs/research.md before contributing. The SDK handles API transport and resource models; consuming applications own databases, analysis, and financial records. The repository is public as authorized by the owner. Never commit credentials or personal financial records; public package publication is a separate release decision. The code is licensed AGPL-3.0-only; contributions are accepted under the same license.
 
 ## Independent test and implementation workflow
 
@@ -10,13 +10,13 @@ The parent agent is QA/PM. Its implementation changes are limited to GitHub CI a
 
 Test authors and implementation authors are different agents with fresh contexts. They must not message one another, inspect each other's conversations, spawn helpers, or negotiate assertions. Communication goes through QA/PM. Tests and their published contract are the handoff artifact.
 
-Only QA/PM may work on main. Before any edit, contributors verify their branch and create a task branch if needed. Test branches use test/; implementation branches use impl/. Never push main, merge a PR, change repository settings, or publish a package as a contributor.
+Nobody pushes to main directly; every change lands through a pull request. Before any edit, contributors verify their branch and create a task branch if needed. Test branches use test/ and may change only tests/. Implementation branches use impl/ and may not change tests/, .github/, AGENT.md or AGENTS.md; their tests/ must equal the commit in .github/acceptance-test-commit. QA/PM branches use qa/. The Contribution boundaries workflow enforces these rules from main's copy of the workflow, comparing each PR against its branch point; any other branch prefix fails. Never merge a PR, change repository settings, or publish a package as a contributor.
 
 The test author writes only tests and a requirements-to-tests report under tests/. Do not implement SDK code, supply production stubs, change CI, or suppress missing imports. Demonstrate a red run. QA/PM reviews and freezes the exact test commit before launching the implementation author.
 
 The implementation author writes production code and packaging only. Tests, test configuration, CI, and these instructions are immutable to that role. Do not skip, xfail, deselect, monkeypatch away, or weaken acceptance checks. Do not add pytest plugins/conftest hooks, test-aware behavior, or alternate implementations on CI. Report a suspected test defect to QA/PM. Only QA/PM may fix it with an explanation and a new frozen baseline.
 
-GitHub CI runs the approved tests from a pinned commit independently of implementation-branch test files. Passing CI is evidence, not proof: QA/PM must review behavior, diff, and test coverage. Do not claim process isolation is a security sandbox; the agents share machine credentials, so independent review and pinned tests remain necessary.
+GitHub CI runs the approved tests from the commit pinned in .github/acceptance-test-commit, independently of implementation-branch test files. Passing CI is evidence, not proof: QA/PM must review behavior, diff, and test coverage. Do not claim process isolation is a security sandbox; the agents share machine credentials, so independent review and pinned tests remain necessary.
 
 ## GitHub issue tracking
 
@@ -37,7 +37,7 @@ Public contract:
 - GET https://api.toshl.com/me with Basic auth (token username, empty password) and Accept: application/vnd.toshl+json; version=1, application/json. Required Toshl permission is user:r. Never follow redirects, including when an injected client defaults to following them. Do not trust an injected base_url or auth over this contract.
 - Default connect/pool timeouts 5 seconds and read/write 30 seconds; explicit timeout overrides apply to the request, including with injected clients.
 - Context manager and close() close SDK-owned clients/transports, including after errors. Injected clients stay open. close() is idempotent and subsequent SDK requests raise RuntimeError without network access. Construction/import makes no network requests.
-- ToshlError base; ConnectionError and TimeoutError wrap HTTPX connection/timeout failures; ResponseDecodeError covers invalid successful JSON/profile shape. HTTPError has status_code, error_id (str | None), and fields (list of field error objects; empty if unavailable). AuthenticationError=401, PermissionDeniedError=403, NotFoundError=404, ValidationError=400, ConflictError=409, RateLimitError=429, ServerError=5xx; all subclass HTTPError. Other non-2xx statuses use HTTPError, including redirects. Non-JSON HTTP failures remain HTTP errors, not decode errors. Only 200 is a valid profile success; other 2xx statuses raise ResponseDecodeError.
+- ToshlError base; ConnectionError and TimeoutError wrap HTTPX connection/timeout failures, keep the HTTPX exception as transport_error (None if constructed without one), and do not chain it as __cause__; ResponseDecodeError covers invalid successful JSON/profile shape. HTTPError has status_code, error_id (str | None), description (str | None, the API's error description), and fields (list of field error objects; empty if unavailable). AuthenticationError=401, PermissionDeniedError=403, NotFoundError=404, ValidationError=400, ConflictError=409, RateLimitError=429, ServerError=5xx; all subclass HTTPError. Other non-2xx statuses use HTTPError, including redirects. Non-JSON HTTP failures remain HTTP errors, not decode errors. Only 200 is a valid profile success; other 2xx statuses raise ResponseDecodeError.
 - Exception str/repr, client repr, profile repr, and SDK-emitted logs must not disclose token, auth value, email/name, raw response/error body, or request query. Profile attributes intentionally expose data to callers. Do not emit logs by default. Preserve field errors for explicit inspection, not default rendering.
 
 These are project choices consistent with the plan. Source contract: https://developer.toshl.com/docs/me/get/ and https://developer.toshl.com/docs/basic/.
@@ -48,7 +48,7 @@ Use explicit typed public interfaces, a reusable HTTPX client, and a small separ
 
 Tests use synthetic data, injected mock transports, and no credentials. Exercise observable public behavior and failure paths rather than private method layout. No real API calls, sleeps, or financial fixtures in normal CI. Future retries must be bounded and read-only; future pagination must reject foreign origins. Do not copy service-specific retry behavior from unrelated SDKs.
 
-Run the workflow commands locally with an installed wheel, not only an editable checkout. CI installs pytest, pytest-socket, HTTPX, build, twine, Ruff, and mypy independently. Acceptance invocation is pytest -c /dev/null --confcutdir=<approved-tests> --disable-socket <approved-tests>. CI ignores project pytest configuration. Maintain source compatibility with Python 3.11 through 3.14; CI runs both endpoints initially. Type checks cover source; packaging checks cover wheel/sdist and import outside the checkout.
+Run the workflow commands locally with an installed wheel, not only an editable checkout. CI installs exact tool versions from .github/ci-requirements.txt (bump them deliberately on a qa/ branch); HTTPX comes from the wheel's dependency range. Acceptance invocation is pytest -c /dev/null --confcutdir=<approved-tests> --disable-socket <approved-tests>. CI ignores project pytest configuration. Maintain source compatibility with Python 3.11 through 3.14; CI runs both endpoints initially. Type checks cover source; packaging checks cover wheel/sdist and import outside the checkout.
 
 ## Handoff evidence
 

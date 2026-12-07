@@ -1,0 +1,64 @@
+name: Contribution boundaries
+# pull_request_target runs this file as it is on main, never the PR's copy, so a
+# branch cannot weaken its own checks. Safe only because no step runs code from
+# the PR: it is fetched as git objects and compared, never executed or built.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+concurrency:
+  group: boundaries-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  boundaries:
+    name: Contribution boundaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check changed paths against the branch role
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TASK_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
+          test "$(git rev-parse refs/remotes/pr/head)" = "$HEAD_SHA"
+          # Three dots: compare against the branch point, so later changes on
+          # main do not count as changes made by the branch.
+          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA")"
+          printf 'Changed paths:\n%s\n' "$changed"
+          fail() { echo "::error::$1"; exit 1; }
+          if [[ -z "$changed" ]]; then
+            echo "No changed paths."
+            exit 0
+          fi
+          case "$TASK_BRANCH" in
+            impl/*)
+              pin="$(tr -d '[:space:]' < .github/acceptance-test-commit)"
+              test -n "$pin"
+              if grep -E '^(tests/|\.github/|AGENTS?\.md$)' <<<"$changed"; then
+                fail "impl/ branches may not change tests/, .github/, AGENT.md or AGENTS.md."
+              fi
+              git diff --exit-code "$pin" "$HEAD_SHA" -- tests \
+                || fail "tests/ must match the approved commit $pin."
+              ;;
+            test/*)
+              if grep -vE '^tests/' <<<"$changed"; then
+                fail "test/ branches may only change tests/."
+              fi
+              ;;
+            qa/*)
+              echo "qa/ branch: QA/PM changes, reviewed by the owner before merge."
+              ;;
+            *)
+              fail "Branch must start with impl/, test/ or qa/ (see AGENT.md)."
+              ;;
+          esac
