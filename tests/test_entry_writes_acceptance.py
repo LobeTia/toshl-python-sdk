@@ -35,6 +35,14 @@ ENTRY_ID = "e-1"
 DAY = datetime.date(2026, 1, 2)
 
 
+class LocalDate(datetime.date):
+    """A date subclass that is not a datetime: accepted (#5)."""
+
+
+class LocalDateTime(datetime.datetime):
+    """A datetime subclass: rejected (#5)."""
+
+
 @dataclasses.dataclass(frozen=True)
 class Num:
     """A JSON number token exactly as written on the wire."""
@@ -93,8 +101,8 @@ class Wire(httpx.MockTransport):
     """Answers scripted steps in order and records every request it receives.
 
     A step is ``(status, content, headers)``, an HTTPX exception class to raise
-    (the raised instance is kept in ``raised``) or ``("body-fails", exc_type)``
-    for a response whose body read fails.
+    (the raised instance is kept in ``raised``) or
+    ``("body-fails", exc_type[, status])`` for a response whose body read fails.
     """
 
     def __init__(self, steps):
@@ -110,13 +118,17 @@ class Wire(httpx.MockTransport):
         assert len(self.requests) <= len(self.steps), "unexpected request"
         step = self.steps[len(self.requests) - 1]
         if isinstance(step, type) and issubclass(step, Exception):
-            exc = step(SECRET, request=request)
+            if issubclass(step, httpx.RequestError):
+                exc = step(SECRET, request=request)
+            else:
+                exc = step(SECRET)
             self.raised.append(exc)
             raise exc
         if step[0] == "body-fails":
+            status = step[2] if len(step) > 2 else 200
             stream = FailingStream(step[1])
             self.streams.append(stream)
-            return httpx.Response(200, stream=stream)
+            return httpx.Response(status, stream=stream)
         status, content, headers = step
         stream = Stream(content)
         self.streams.append(stream)
@@ -173,8 +185,15 @@ def assert_quiet(caplog, capsys, recwarn):
 
 
 def assert_not_chained(exc):
+    """M1a errors: no cause, and no reachable context."""
     assert exc.__cause__ is None
     assert exc.__context__ is None or exc.__suppress_context__ is True
+
+
+def assert_unchained(exc):
+    """#8 errors: raised without chaining, cause None and context suppressed."""
+    assert exc.__cause__ is None
+    assert exc.__suppress_context__ is True
 
 
 def assert_on_origin(request, method, timeout=None):
@@ -665,10 +684,133 @@ def test_create_omits_unset_optional_fields(field):
     assert body == CREATE_BODY
 
 
-def test_create_with_empty_tags_sends_no_tags():
-    body = created_body(create_request(tags=[]))
-    assert body.get("tags", []) == []
-    assert {key: value for key, value in body.items() if key != "tags"} == CREATE_BODY
+@pytest.mark.parametrize(
+    "field, value, wire_key",
+    [("tags", [], "tags"), ("desc", "", "desc"), ("custom", {}, "extra")],
+)
+def test_create_sends_empty_values_as_given(field, value, wire_key):
+    body = created_body(create_request(**{field: value}))
+    assert body == {**CREATE_BODY, wire_key: value}
+
+
+@pytest.mark.parametrize(
+    "amount, token",
+    [
+        (5, "5"),
+        (0, "0"),
+        (-7, "-7"),
+        (999_999_999_999_999, "999999999999999"),
+        (-999_999_999_999_999, "-999999999999999"),
+    ],
+)
+def test_create_int_amount_is_converted_exactly(amount, token):
+    wire = Wire([reply(status=201, headers=[("Location", "/entries/n")])])
+    with make(wire) as client:
+        client.entries.create(create_request(amount=amount))
+    assert wire_json(wire.requests[0].content)["amount"] == Num(token)
+
+
+@pytest.mark.parametrize("amount", [10**15, -(10**15), 10**20])
+def test_create_int_amount_outside_range_sends_nothing(amount):
+    wire = Wire([])
+    with make(wire) as client:
+        with pytest.raises((TypeError, ValueError)):
+            client.entries.create(create_request(amount=amount))
+    assert wire.requests == []
+
+
+@pytest.mark.parametrize("amount", [1.0, 1.5, -0.0, float("inf")])
+def test_create_float_amount_is_rejected(amount):
+    wire = Wire([])
+    with make(wire) as client:
+        with pytest.raises((TypeError, ValueError)):
+            client.entries.create(create_request(amount=amount))
+    assert wire.requests == []
+
+
+def test_create_date_subclass_is_accepted():
+    body = created_body(create_request(date=LocalDate(2026, 3, 4)))
+    assert body == {**CREATE_BODY, "date": "2026-03-04"}
+
+
+def test_create_datetime_subclass_is_rejected():
+    with pytest.raises((TypeError, ValueError)):
+        create_request(date=LocalDateTime(2026, 3, 4))
+
+
+def cycle_dict():
+    value = {"a": 1}
+    value["self"] = value
+    return value
+
+
+def cycle_list():
+    value = [1]
+    value.append({"k": value})
+    return {"list": value}
+
+
+NON_FINITE_CUSTOM = [
+    {"a": Decimal("NaN")},
+    {"a": Decimal("-NaN")},
+    {"a": Decimal("sNaN")},
+    {"a": Decimal("Infinity")},
+    {"a": Decimal("-Infinity")},
+    {"a": {"b": [Decimal("Infinity")]}},
+    {"a": [1, {"b": Decimal("NaN")}]},
+]
+
+
+@pytest.mark.parametrize(
+    "custom",
+    [cycle_dict, cycle_list, *[lambda c=c: c for c in NON_FINITE_CUSTOM]],
+    ids=["cycle-dict", "cycle-list", *map(str, range(len(NON_FINITE_CUSTOM)))],
+)
+def test_create_custom_cycles_and_non_finite_raise_value_error(custom):
+    wire = Wire([])
+    with make(wire) as client:
+        with pytest.raises(ValueError):
+            client.entries.create(create_request(custom=custom()))
+    assert wire.requests == []
+
+
+def test_create_deep_copies_tags_and_custom():
+    tags = ["t-1"]
+    custom = {"a": {"b": [Decimal("1.5")]}, "c": "d"}
+    request = create_request(tags=tags, custom=custom)
+    tags.append("late")
+    tags[0] = "changed"
+    custom["a"]["b"].append(Decimal("9"))
+    custom["a"]["new"] = True
+    custom["late"] = 1
+    body = created_body(request)
+    assert body == {
+        **CREATE_BODY,
+        "tags": ["t-1"],
+        "extra": {"a": {"b": [Num("1.5")]}, "c": "d"},
+    }
+
+
+def test_update_deep_copies_changes_and_read_values():
+    entry = base_entry(
+        extra={"location": {"id": "l", "n": [1]}, "extra": {"k": {"v": "x"}}}
+    )
+    tags = ["t-1"]
+    request = sdk.EntryUpdate.from_entry(entry, tags=tags)
+    tags.append("late")
+    entry.extra["location"]["n"].append(2)
+    entry.extra["location"]["late"] = True
+    entry.extra["extra"]["k"]["v"] = "changed"
+    entry.extra["review"] = {"late": True}
+    wire = Wire([reply(status=204)])
+    with make(wire) as client:
+        client.entries.update(request)
+    assert wire_json(wire.requests[0].content) == {
+        **BASE_BODY,
+        "tags": ["t-1"],
+        "location": {"id": "l", "n": [Num("1")]},
+        "extra": {"k": {"v": "x"}},
+    }
 
 
 DECIMAL_TOKENS = [
@@ -830,7 +972,6 @@ INVALID_CUSTOM = [
     {1: "x"},
     {None: "x"},
     {"a": 1.5},
-    {"a": float("nan")},
     {"a": (1, 2)},
     {"a": {1, 2}},
     {"a": b"x"},
@@ -1012,6 +1153,7 @@ def unusable_create(steps, entry_ids=(None,)):
     assert isinstance(error, errors.ResponseDecodeError)
     assert error.status_code == steps[0][0]
     assert error.entry_id in entry_ids
+    assert_unchained(error)
     assert len(wire.requests) == 1
     assert all(stream.closed for stream in wire.streams)
     return error
@@ -1041,6 +1183,11 @@ HOSTILE_LOCATIONS = [
     "/v1/entries/42",
     "/Entries/42",
     "https://api.toshl.com/",
+    "/entries/%2E%2E",
+    "/entries/%2E",
+    "/entries/..",
+    "/entries/%20",
+    "/entries/%09%20",
     "",
 ]
 
@@ -1049,6 +1196,24 @@ HOSTILE_LOCATIONS = [
 def test_create_hostile_location_without_body_is_unusable(location):
     error = unusable_create([reply(b"", 201, [("Location", location)])])
     assert error.entry_id is None
+
+
+@pytest.mark.parametrize("location", HOSTILE_LOCATIONS)
+def test_create_hostile_location_with_usable_body_is_unusable(location):
+    error = unusable_create([reply(CREATED_BODY, 201, [("Location", location)])])
+    assert error.entry_id is None
+
+
+@pytest.mark.parametrize("content", [b" ", b"\r\n", b" \t\r\n "])
+def test_create_whitespace_body_counts_as_empty(content):
+    wire = Wire([reply(content, 201, [("Location", "/entries/42")])])
+    with make(wire) as client:
+        result = client.entries.create(create_request())
+    assert (result.id, result.entry) == ("42", None)
+
+
+def test_create_whitespace_body_without_location_is_unusable():
+    unusable_create([reply(b"  \n", 201)])
 
 
 @pytest.mark.parametrize("status", [200, 201, 202, 204])
@@ -1061,7 +1226,6 @@ def test_create_location_and_body_mismatch_is_unusable():
     text = CREATED_BODY.replace('"id": "42"', '"id": "43"')
     unusable_create(
         [reply(text, 201, [("Location", "/entries/42")])],
-        entry_ids=(None, "42", "43"),
     )
 
 
@@ -1069,7 +1233,6 @@ def test_create_location_mismatch_is_not_percent_insensitive():
     text = CREATED_BODY.replace('"id": "42"', '"id": "a%2Fb"')
     unusable_create(
         [reply(text, 201, [("Location", "/entries/a%2Fb")])],
-        entry_ids=(None, "a/b", "a%2Fb"),
     )
 
 
@@ -1092,9 +1255,7 @@ UNUSABLE_BODIES = [
 
 @pytest.mark.parametrize("content", UNUSABLE_BODIES, ids=range(len(UNUSABLE_BODIES)))
 def test_create_unusable_body_with_location(content):
-    unusable_create(
-        [reply(content, 201, [("Location", "/entries/42")])], entry_ids=(None, "42")
-    )
+    unusable_create([reply(content, 201, [("Location", "/entries/42")])])
 
 
 @pytest.mark.parametrize("content", UNUSABLE_BODIES, ids=range(len(UNUSABLE_BODIES)))
@@ -1324,12 +1485,105 @@ def test_update_none_clears_and_omits(name):
     assert updated_body(entry, **{name: None}) == expected
 
 
-def test_update_empty_tags_clears_without_null():
+@pytest.mark.parametrize("name, value", [("tags", []), ("desc", "")])
+def test_update_empty_change_is_sent_as_given(name, value):
     entry = read_entry(entry_text(**FULL_PARTS))
-    body = updated_body(entry, tags=[])
-    assert body.get("tags", []) == []
-    rest = {key: value for key, value in body.items() if key != "tags"}
-    assert rest == {key: v for key, v in FULL_EXPECTED.items() if key != "tags"}
+    assert updated_body(entry, **{name: value}) == {**FULL_EXPECTED, name: value}
+
+
+@pytest.mark.parametrize(
+    "key, text, expected",
+    [
+        ("desc", '""', ""),
+        ("desc", json.dumps("x" * 300), "x" * 300),
+        ("desc", '"  padded  "', "  padded  "),
+        ("tags", "[]", []),
+        ("tags", '[" t-1 ", "\\t", "", "a,b"]', [" t-1 ", "\t", "", "a,b"]),
+        ("account", '" acc-1 "', " acc-1 "),
+        ("category", '"\\tcat-1\\n"', "\tcat-1\n"),
+        ("currency", '{"code": "eur"}', {"code": "eur"}),
+        ("currency", '{"code": "EUR", "rate": 0}', {"code": "EUR", "rate": Num("0")}),
+        (
+            "currency",
+            '{"code": "EUR", "rate": 0.0}',
+            {"code": "EUR", "rate": Num("0.0")},
+        ),
+        ("amount", "1E+20", Num("1E+20")),
+        ("split", '{"parent": "p", "children": []}', {"parent": "p", "children": []}),
+        ("split", '{"children": []}', {"children": []}),
+        ("import", '{"memo": "", "payee": " "}', {"memo": "", "payee": " "}),
+    ],
+)
+def test_update_copies_read_values_verbatim(key, text, expected):
+    parts = required_parts()
+    parts[key] = text
+    body = updated_body(read_entry(entry_text(**parts)))
+    assert body == {**REQUIRED_EXPECTED, key: expected}
+
+
+def test_update_keeps_unknown_nested_keys():
+    parts = required_parts(
+        currency=(
+            '{"code": "EUR", "rate": 1.10, "main_rate": 0.9, "fixed": true,'
+            ' "symbol": "E", "weight": 2.50, "deep": {"n": null}}'
+        ),
+        split='{"parent": "p", "children": ["c"], "future": 1.5, "flag": false}',
+        **{"import": '{"id": "i", "pending": true, "bank": "b", "extra": {"x": 1}}'},
+    )
+    body = updated_body(read_entry(entry_text(**parts)))
+    assert body == {
+        **REQUIRED_EXPECTED,
+        "currency": {
+            "code": "EUR",
+            "rate": Num("1.10"),
+            "fixed": True,
+            "symbol": "E",
+            "weight": Num("2.50"),
+            "deep": {"n": None},
+        },
+        "split": {
+            "parent": "p",
+            "children": ["c"],
+            "future": Num("1.5"),
+            "flag": False,
+        },
+        "import": {"id": "i", "pending": True, "bank": "b", "extra": {"x": Num("1")}},
+    }
+
+
+def test_update_same_currency_code_is_no_change():
+    currency = sdk.Currency(
+        code="EUR",
+        rate=Decimal("1.10"),
+        main_rate=Decimal("0.9"),
+        fixed=True,
+        extra={"symbol": "E"},
+    )
+    body = updated_body(base_entry(currency=currency), currency="EUR")
+    assert body["currency"] == {
+        "code": "EUR",
+        "rate": Num("1.10"),
+        "fixed": True,
+        "symbol": "E",
+    }
+
+
+def test_update_new_currency_code_sends_only_the_code():
+    currency = sdk.Currency(
+        code="EUR", rate=Decimal("1.10"), fixed=True, extra={"symbol": "E"}
+    )
+    body = updated_body(base_entry(currency=currency), currency="USD")
+    assert body == {**BASE_BODY, "currency": {"code": "USD"}}
+
+
+def test_update_int_amount_change_is_exact():
+    body = updated_body(base_entry(), amount=123_456_789_012_345)
+    assert body == {**BASE_BODY, "amount": Num("123456789012345")}
+
+
+def test_update_date_subclass_change_is_accepted():
+    body = updated_body(base_entry(), date=LocalDate(2026, 3, 4))
+    assert body == {**BASE_BODY, "date": "2026-03-04"}
 
 
 def test_update_currency_change_drops_rate_and_fixed():
@@ -1375,6 +1629,8 @@ def test_update_none_on_required_field_raises_value_error(name):
 
 INVALID_CHANGES = [
     ("amount", 1.5),
+    ("amount", 2.0),
+    ("amount", 10**15),
     ("amount", "1"),
     ("amount", True),
     ("amount", Decimal("NaN")),
@@ -1388,6 +1644,7 @@ INVALID_CHANGES = [
     ("currency", 1),
     ("date", "2026-01-02"),
     ("date", datetime.datetime(2026, 1, 2)),
+    ("date", LocalDateTime(2026, 1, 2)),
     ("account", ""),
     ("account", " "),
     ("account", 1),
@@ -1454,6 +1711,7 @@ def test_from_entry_refuses_unsupported_entries(case, caplog, capsys, recwarn):
         with pytest.raises(errors.UnsupportedEntryError) as caught:
             sdk.EntryUpdate.from_entry(base_entry(**UNSUPPORTED[case]))
     assert type(caught.value) is errors.UnsupportedEntryError
+    assert_unchained(caught.value)
     assert wire.requests == []
     assert_quiet(caplog, capsys, recwarn)
 
@@ -1554,8 +1812,32 @@ def test_update_unusable_body(content):
     assert type(caught.value) is errors.WriteResponseError
     assert caught.value.status_code == 200
     assert caught.value.entry_id == ENTRY_ID
+    assert_unchained(caught.value)
     assert len(wire.requests) == 1
     assert all(stream.closed for stream in wire.streams)
+
+
+@pytest.mark.parametrize("status", [200, 201, 202])
+@pytest.mark.parametrize("other", ["e-2", "E-1", " e-1", "e-1 "])
+def test_update_response_with_another_id_is_unusable(status, other):
+    text = UPDATED_BODY.replace('"id": "e-1"', json.dumps({"id": other})[1:-1])
+    wire = Wire([reply(text, status)])
+    with make(wire) as client:
+        with pytest.raises(errors.WriteResponseError) as caught:
+            client.entries.update(update_request())
+    assert type(caught.value) is errors.WriteResponseError
+    assert caught.value.status_code == status
+    assert_unchained(caught.value)
+    assert len(wire.requests) == 1
+
+
+@pytest.mark.parametrize("status", [200, 202, 204])
+@pytest.mark.parametrize("content", [b" ", b"\n", b" \t\r\n "])
+def test_update_whitespace_body_returns_none(status, content):
+    wire = Wire([reply(content, status)])
+    with make(wire) as client:
+        assert client.entries.update(update_request()) is None
+    assert len(wire.requests) == 1
 
 
 def test_update_never_follows_location():
@@ -1611,6 +1893,7 @@ def test_delete_refuses_repeats_and_transfers(key, text):
         with pytest.raises(errors.UnsupportedEntryError) as caught:
             client.entries.delete(ENTRY_ID)
     assert type(caught.value) is errors.UnsupportedEntryError
+    assert_unchained(caught.value)
     assert [request.method for request in wire.requests] == ["GET"]
     assert all(stream.closed for stream in wire.streams)
 
@@ -1629,6 +1912,18 @@ def test_delete_checks_only_repeat_and_transaction(text):
     with make(wire) as client:
         assert client.entries.delete(ENTRY_ID) is None
     assert_delete_flow(wire)
+
+
+@pytest.mark.parametrize("other", ["e-2", "E-1", " e-1", "e-1 ", ""])
+def test_delete_pre_read_with_another_id_sends_no_delete(other):
+    sleeps = []
+    wire = Wire([reply(json.dumps({"id": other}))])
+    with make(wire, sleeps) as client:
+        with pytest.raises(errors.ResponseDecodeError) as caught:
+            client.entries.delete(ENTRY_ID)
+    assert not isinstance(caught.value, errors.WriteResponseError)
+    assert [request.method for request in wire.requests] == ["GET"]
+    assert sleeps == []
 
 
 @pytest.mark.parametrize(
@@ -1720,7 +2015,7 @@ STATUS_ERRORS = [
 def test_write_http_errors_are_never_retried(kind, status, exception):
     sleeps = []
     headers = [
-        ("Retry-After", "0"),
+        ("Retry-After", "2"),
         ("Location", "https://api.toshl.com/entries/e-1"),
         ("X-RateLimit-Limit", "100"),
         ("X-RateLimit-Remaining", "7"),
@@ -1736,11 +2031,29 @@ def test_write_http_errors_are_never_retried(kind, status, exception):
     assert error.error_id == "error.synthetic"
     assert error.description == "synthetic description"
     assert error.fields == [{"field": "modified", "error": "changed"}]
-    assert error.retry_after == 0
+    assert error.retry_after == 2
     writes = write_requests(kind, wire)
     assert [request.method for request in writes] == [WRITE_METHOD[kind]]
     assert sleeps == []
     assert all(stream.closed for stream in wire.streams)
+
+
+@pytest.mark.parametrize("kind", WRITES)
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize(
+    "value, parsed",
+    [("0", 0), ("2", 2), ("Tue, 14 Nov 2023 22:13:30 GMT", 10)],
+)
+def test_write_retry_after_is_parsed_without_sleep(kind, status, value, parsed):
+    # The HTTP-date is CLOCK + 10 seconds.
+    sleeps = []
+    wire = Wire(write_steps(kind, reply(b"", status, [("Retry-After", value)])))
+    with make(wire, sleeps, max_retries=5) as client:
+        with pytest.raises(errors.HTTPError) as caught:
+            run_write(client, kind)
+    assert caught.value.retry_after == parsed
+    assert len(write_requests(kind, wire)) == 1
+    assert sleeps == []
 
 
 @pytest.mark.parametrize("kind", WRITES)
@@ -1788,6 +2101,18 @@ OUTCOME_UNKNOWN = [
     httpx.LocalProtocolError,
     httpx.ProxyError,
     httpx.UnsupportedProtocol,
+    httpx.TransportError,
+    httpx.NetworkError,
+    httpx.TimeoutException,
+    httpx.ProtocolError,
+    httpx.DecodingError,
+    httpx.TooManyRedirects,
+    httpx.RequestError,
+    OSError,
+    builtins.ConnectionError,
+    builtins.TimeoutError,
+    ConnectionResetError,
+    BrokenPipeError,
 ]
 
 
@@ -1815,7 +2140,7 @@ def assert_outcome_unknown(error, kind, transport_error):
     assert error.method == WRITE_METHOD[kind]
     assert error.entry_id == (None if kind == "create" else ENTRY_ID)
     assert error.transport_error is transport_error
-    assert_not_chained(error)
+    assert_unchained(error)
     assert SECRET not in texts(error)
 
 
@@ -1833,10 +2158,15 @@ def test_write_other_transport_failures_are_outcome_unknown(kind, exc_type):
 
 
 @pytest.mark.parametrize("kind", WRITES)
-@pytest.mark.parametrize("exc_type", [httpx.ReadError, httpx.ReadTimeout])
-def test_write_failure_while_reading_the_response_is_outcome_unknown(kind, exc_type):
+@pytest.mark.parametrize("status", [200, 201, 204, 400, 404, 409, 429, 500, 503])
+@pytest.mark.parametrize(
+    "exc_type", [httpx.ReadError, httpx.ReadTimeout, httpx.RemoteProtocolError, OSError]
+)
+def test_write_failure_while_reading_the_response_is_outcome_unknown(
+    kind, status, exc_type
+):
     sleeps = []
-    wire = Wire(write_steps(kind, ("body-fails", exc_type)))
+    wire = Wire(write_steps(kind, ("body-fails", exc_type, status)))
     with make(wire, sleeps, max_retries=5) as client:
         with pytest.raises(errors.WriteOutcomeUnknown) as caught:
             run_write(client, kind)
@@ -1845,7 +2175,7 @@ def test_write_failure_while_reading_the_response_is_outcome_unknown(kind, exc_t
     assert error.method == WRITE_METHOD[kind]
     assert error.entry_id == (None if kind == "create" else ENTRY_ID)
     assert isinstance(error.transport_error, exc_type)
-    assert_not_chained(error)
+    assert_unchained(error)
     assert len(write_requests(kind, wire)) == 1
     assert sleeps == []
 
