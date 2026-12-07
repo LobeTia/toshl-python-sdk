@@ -298,6 +298,14 @@ def sdk_logs(caplog):
     ]
 
 
+def assert_quiet(caplog, capsys, recwarn):
+    """No SDK log records, no stdout or stderr output and no warnings."""
+    assert sdk_logs(caplog) == []
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("", "")
+    assert [str(w.message) for w in recwarn] == []
+
+
 def rejects(client, endpoint, exception=errors.ResponseDecodeError, **kwargs):
     """Assert a read raises; streaming reads must yield nothing before raising."""
     if split(endpoint)[1] in STREAMING:
@@ -608,7 +616,8 @@ def test_signatures_and_defaults():
             function = getattr(client.budget_history, method)
             parameters = list(inspect.signature(function).parameters.values())
             assert parameters[0].name == "budget_id"
-            assert parameters[0].kind in positional
+            # Decided: positional or keyword.
+            assert parameters[0].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
             assert parameters[0].default is required
             rest = {p.name: (p.kind, p.default) for p in parameters[1:]}
             assert rest == history | extra
@@ -1366,7 +1375,7 @@ FIXED_MESSAGE_CASES = {
 
 
 @pytest.mark.parametrize("case", sorted(FIXED_MESSAGE_CASES))
-def test_validation_messages_are_fixed_text(case, caplog):
+def test_validation_messages_are_fixed_text(case, caplog, capsys, recwarn):
     caplog.set_level(logging.DEBUG)
     endpoint, first, second, leaks = FIXED_MESSAGE_CASES[case]
     rendered = []
@@ -1380,7 +1389,7 @@ def test_validation_messages_are_fixed_text(case, caplog):
             assert leak not in text
         rendered.append((type(caught.value), str(caught.value)))
     assert rendered[0] == rendered[1]
-    assert sdk_logs(caplog) == []
+    assert_quiet(caplog, capsys, recwarn)
 
 
 # Pagination: budgets and budget history
@@ -1702,7 +1711,8 @@ def test_history_links_to_another_encoding_are_unsafe(method, identifier, varian
     with make(wire) as client:
         yielded, exc = drain(call(client, endpoint, budget_id=identifier))
     assert type(exc) is errors.PaginationError
-    assert exc.reason in ("unsafe", "malformed")
+    # Decided: exact raw path equality, so another encoding is unsafe.
+    assert exc.reason == "unsafe"
     assert flat(endpoint, yielded) in ([], ["a"])
     assert len(wire.requests) == 1
 
@@ -2249,14 +2259,16 @@ SCOPE_MISMATCHES = {
 @pytest.mark.parametrize(
     "resource,scope", SCOPE_MISMATCHES.values(), ids=list(SCOPE_MISMATCHES)
 )
-def test_sync_scope_mismatch_raises_before_any_request(resource, scope, caplog):
+def test_sync_scope_mismatch_raises_before_any_request(
+    resource, scope, caplog, capsys, recwarn
+):
     caplog.set_level(logging.DEBUG)
     made = sdk.SyncCheckpoint(resource=resource, scope=scope, value="v")
     wire = Wire([])
     with make(wire) as client, pytest.raises(ValueError):
         sync(client, checkpoint=made)
     assert wire.requests == []
-    assert sdk_logs(caplog) == []
+    assert_quiet(caplog, capsys, recwarn)
 
 
 @pytest.mark.parametrize("resource", ["accounts", "categories", "tags", "entries"])
@@ -2306,7 +2318,7 @@ def test_sync_lifecycle_after_client_close():
     assert len(wire.requests) == 1
 
 
-def test_sync_is_private(caplog):
+def test_sync_is_private(caplog, capsys, recwarn):
     caplog.set_level(logging.DEBUG)
     wire = Wire(
         [
@@ -2329,7 +2341,7 @@ def test_sync_is_private(caplog):
         rendered = before + texts(run, run.checkpoint, items[0], client.budgets)
     for leak in (SECRET, "1987", TOKEN):
         assert leak not in rendered
-    assert sdk_logs(caplog) == []
+    assert_quiet(caplog, capsys, recwarn)
 
 
 # Models: budgets (also inside the summary and from sync)
@@ -3401,7 +3413,7 @@ def nested_models(item):
 
 
 @pytest.mark.parametrize("endpoint", CALLS)
-def test_models_resources_and_pages_are_private(endpoint, caplog):
+def test_models_resources_and_pages_are_private(endpoint, caplog, capsys, recwarn):
     caplog.set_level(logging.DEBUG)
     method = split(endpoint)[1]
     headers = [("Toshl-Modified", SECRET + "-modified")]
@@ -3440,7 +3452,7 @@ def test_models_resources_and_pages_are_private(endpoint, caplog):
         rendered = texts(*shown)
     for leak in LEAKS:
         assert leak not in rendered
-    assert sdk_logs(caplog) == []
+    assert_quiet(caplog, capsys, recwarn)
 
 
 def test_constructed_models_are_private():
@@ -3473,7 +3485,7 @@ def test_constructed_models_are_private():
 
 
 @pytest.mark.parametrize("endpoint", CALLS)
-def test_errors_do_not_disclose_query_ids_or_payload(endpoint, caplog):
+def test_errors_do_not_disclose_query_ids_or_payload(endpoint, caplog, capsys, recwarn):
     caplog.set_level(logging.DEBUG)
     resource = split(endpoint)[0]
     bad = {
@@ -3498,7 +3510,7 @@ def test_errors_do_not_disclose_query_ids_or_payload(endpoint, caplog):
         text = texts(caught.value)
         for leak in (SECRET, TOKEN, "1987"):
             assert leak not in text
-    assert sdk_logs(caplog) == []
+    assert_quiet(caplog, capsys, recwarn)
 
 
 @pytest.mark.parametrize("endpoint", PAGED_ITERATORS)
@@ -3611,3 +3623,337 @@ def test_close_mid_iteration_yields_received_items_only(resource, injected):
         outer.close()
     else:
         assert wire.closed
+
+
+# Decided gaps (QA/PM rulings after the test review)
+
+
+def consume(result):
+    """Run a read to completion and return its items."""
+    if type(result) is sdk.Page:
+        return result.items
+    if isinstance(result, list):
+        return result
+    items = list(result)
+    if items and type(items[0]) is sdk.Page:
+        return [item for page in items for item in page.items]
+    return items
+
+
+@pytest.mark.parametrize("method", LISTS)
+@pytest.mark.parametrize("identifier", ["b1", "a/b 雪", "%2F"])
+def test_history_budget_id_by_keyword(method, identifier):
+    wire = Wire([reply(histories("h")), reply(histories("h"))])
+    with make(wire) as client:
+        api = getattr(client.budget_history, method)
+        by_keyword = consume(api(budget_id=identifier, to_date=TO))
+        by_position = consume(api(identifier, to_date=TO))
+    assert [item.budget_id for item in by_keyword + by_position] == ["h", "h"]
+    first, second = wire.requests
+    assert first.url.raw_path == second.url.raw_path
+    assert query(first) == HISTORY_QUERY
+    segment = encoded_path(first)[len("/budgets/") : -len("/history")]
+    assert unquote(segment) == identifier
+
+
+@pytest.mark.parametrize("method", LISTS)
+@pytest.mark.parametrize(
+    "value,exc", [(None, TypeError), (1, TypeError), ("..", ValueError)]
+)
+def test_history_budget_id_keyword_is_validated(method, value, exc):
+    wire = Wire([])
+    with make(wire) as client, pytest.raises(exc):
+        getattr(client.budget_history, method)(budget_id=value, to_date=TO)
+    assert wire.requests == []
+
+
+@pytest.mark.parametrize("endpoint", HISTORY)
+def test_history_wire_names_are_from_and_to(endpoint):
+    wire = Wire([reply(histories("h"))])
+    with make(wire) as client:
+        read(
+            client,
+            endpoint,
+            from_date=datetime.date(2025, 3, 4),
+            to_date=datetime.date(2025, 5, 6),
+        )
+    assert query(wire.requests[0]) == {
+        "page": "0",
+        "per_page": "200",
+        "from": "2025-03-04",
+        "to": "2025-05-06",
+    }
+
+
+ID_LIST_VALUES = [[], ["b", "a", "b", ""], [" x ", "\t", ""]]
+ID_LIST_KEYS = ["tags", "categories", "accounts", "!tags", "!categories", "!accounts"]
+
+
+@pytest.mark.parametrize("site", BUDGET_SITES)
+@pytest.mark.parametrize("key", ID_LIST_KEYS)
+def test_budget_id_lists_keep_empty_strings_order_and_duplicates(site, key):
+    for values in ID_LIST_VALUES:
+        budget = budget_from(site, json.dumps({"id": "x", key: values}))
+        got = getattr(budget, attribute(key))
+        assert got == values and type(got) is list
+
+
+REPRESENTATIVE_BAD = {
+    "budgets": [
+        {"id": 1},
+        {"name": "missing-id"},
+        {"id": "x", "amount": "1"},
+        {"id": "x", "order": 1.0},
+        {"id": "x", "rollover": 1},
+        {"id": "x", "deleted": 2},
+        {"id": "x", "from": 1},
+        {"id": "x", "tags": [1]},
+        {"id": "x", "recurrence": {"interval": True}},
+        {"id": "x", "currency": {"rate": 1}},
+    ],
+    "history": [
+        {"budget_id": 1},
+        {"amount": "1"},
+        {"to": 0},
+        {"currency": {"rate": 1}},
+        {"limit": True},
+    ],
+}
+ELEMENT_CASES = [
+    (endpoint, index)
+    for endpoint in [*PAGED, "budgets.sync"]
+    for index in range(len(REPRESENTATIVE_BAD[split(endpoint)[0]]))
+]
+
+
+@pytest.mark.parametrize("endpoint,index", ELEMENT_CASES)
+def test_one_malformed_element_rejects_the_page(endpoint, index):
+    resource = split(endpoint)[0]
+    valid = {"budget_id": "ok"} if resource == "history" else {"id": "ok"}
+    obj = REPRESENTATIVE_BAD[resource][index]
+    content = json.dumps([valid, obj, valid]).encode()
+    wire = Wire([reply(content, headers=MOD + [rel("?page=1")])])
+    with make(wire) as client:
+        rejects(client, endpoint)
+    assert len(wire.requests) == 1
+
+
+LATER_CASES = [
+    (endpoint, index)
+    for endpoint, index in ELEMENT_CASES
+    if split(endpoint)[1] in STREAMING
+]
+
+
+@pytest.mark.parametrize("endpoint,index", LATER_CASES)
+def test_malformed_later_page_yields_only_earlier_pages(endpoint, index):
+    resource = split(endpoint)[0]
+    obj = REPRESENTATIVE_BAD[resource][index]
+    wire = Wire(
+        [
+            reply(items_body(endpoint, "a"), headers=MOD + [rel("?page=1")]),
+            reply(json.dumps([obj]).encode()),
+        ]
+    )
+    with make(wire) as client:
+        yielded, exc = drain(call_any(client, endpoint))
+    assert type(exc) is errors.ResponseDecodeError
+    assert flat(endpoint, yielded) == ["a"]
+    assert len(wire.requests) == 2
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b'{"":{}}',
+        b'{"":{"name":"x"}}',
+        b'{"EUR":{},"":{}}',
+        b'{"":{},"USD":{}}',
+    ],
+)
+def test_empty_currency_key_is_rejected(content):
+    wire = Wire([reply(content)])
+    with make(wire) as client:
+        rejects(client, "currencies.list")
+    assert len(wire.requests) == 1
+
+
+@pytest.mark.parametrize("endpoint", [*PAGED_ITERATORS, "budgets.sync"])
+def test_403_on_a_later_page_is_not_retried(endpoint):
+    content = json.dumps({"id": SECRET, "description": "d"}).encode()
+    wire = Wire(
+        [
+            reply(items_body(endpoint, "a"), headers=MOD + [rel("?page=1")]),
+            reply(content, 403, [("Retry-After", "0")]),
+            reply(items_body(endpoint, "b")),
+        ]
+    )
+    with make(wire) as client:
+        yielded, exc = drain(call_any(client, endpoint))
+    assert type(exc) is errors.PermissionDeniedError
+    assert exc.status_code == 403 and exc.error_id == SECRET
+    assert flat(endpoint, yielded) == ["a"]
+    assert len(wire.requests) == 2
+    assert query(wire.requests[1])["page"] == "1"
+    assert all(stream.closed for stream in wire.streams)
+
+
+DATE_HEADER = "Wed, 21 Oct 2026 07:28:00 GMT"
+DATE_EPOCH = datetime.datetime(2026, 10, 21, 7, 28, tzinfo=datetime.timezone.utc)
+
+
+@pytest.mark.parametrize("endpoint", CALLS)
+@pytest.mark.parametrize(
+    "header,expected",
+    [("7", 7.0), ("0", 0.0), (DATE_HEADER, 10.0), ("soon", None)],
+    ids=["seconds", "zero", "http-date", "invalid"],
+)
+def test_403_retry_after_is_parsed_without_retry(endpoint, header, expected):
+    policy = sdk.RetryPolicy(
+        max_retries=3, sleep=no_sleep, clock=lambda: DATE_EPOCH.timestamp() - 10
+    )
+    wire = Wire(
+        [reply(b"{}", 403, [("Retry-After", header)]), reply(sample_any(endpoint))]
+    )
+    with make(wire, retry=policy) as client:
+        with pytest.raises(errors.PermissionDeniedError) as caught:
+            read_any(client, endpoint)
+    assert caught.value.retry_after == expected
+    assert len(wire.requests) == 1
+
+
+SUMMARY_AMOUNTS = (
+    '{"expenses":{"sum":-1234.50,"sum_planned":0.10,"daily_median":1E+2,'
+    '"all_time_avg":-0.001},"incomes":{"sum":99},'
+    '"budget":{"id":"b","limit":100,"amount":78.40,'
+    '"currency":{"code":"EUR","rate":0.5,"main_rate":3}},'
+    '"left":21.60,"left_planned":-0.0,"balance":1e-2}'
+)
+
+
+def summary_values(summary):
+    return [
+        summary.expenses.sum,
+        summary.expenses.sum_planned,
+        summary.expenses.daily_median,
+        summary.expenses.all_time_avg,
+        summary.incomes.sum,
+        summary.budget.limit,
+        summary.budget.amount,
+        summary.left,
+        summary.left_planned,
+        summary.balance,
+    ]
+
+
+SUMMARY_TEXTS = ["-1234.50", "0.10", "1E+2", "-0.001", "99", "100", "78.40"]
+SUMMARY_TEXTS += ["21.60", "-0.0", "1e-2"]
+
+
+@pytest.mark.parametrize("currency", ["USD", "JPY", "xau"])
+def test_summary_currency_argument_leaves_amounts_as_sent(currency):
+    wire = Wire([reply(SUMMARY_AMOUNTS.encode()), reply(SUMMARY_AMOUNTS.encode())])
+    with make(wire) as client:
+        converted = client.summary.get(**DATES, currency=currency)
+        plain = client.summary.get(**DATES)
+    for value, text in zip(summary_values(converted), SUMMARY_TEXTS):
+        exact(value, text)
+    assert [v.as_tuple() for v in summary_values(converted)] == [
+        v.as_tuple() for v in summary_values(plain)
+    ]
+    assert converted.budget.currency.code == "EUR"
+    exact(converted.budget.currency.rate, "0.5")
+    assert query(wire.requests[0]) == SUMMARY_QUERY | {"currency": currency}
+    assert query(wire.requests[1]) == SUMMARY_QUERY
+
+
+RATED_BUDGET = (
+    '{"id":"x","limit":100,"limit_planned":50.5,"amount":78.40,"planned":-3,'
+    '"history_amount_median":12.5,"rollover_amount":1.10,'
+    '"rollover_amount_planned":-0.0,"percent":78.4,"delta":21.6,'
+    '"currency":{"code":"USD","rate":%s,"main_rate":%s,"fixed":true}}'
+)
+RATED_TEXTS = ["100", "50.5", "78.40", "-3", "12.5", "1.10", "-0.0", "78.4", "21.6"]
+
+
+@pytest.mark.parametrize("site", BUDGET_SITES)
+@pytest.mark.parametrize(
+    "rate,main_rate", [("0.5", "3"), ("1.08", "0.0001"), ("2", "1")]
+)
+def test_budget_rates_never_convert_amounts(site, rate, main_rate):
+    budget = budget_from(site, RATED_BUDGET % (rate, main_rate))
+    for name, text in zip(BUDGET_MONEY, RATED_TEXTS):
+        exact(getattr(budget, name), text)
+    exact(budget.currency.rate, rate)
+    exact(budget.currency.main_rate, main_rate)
+    assert budget.currency.code == "USD"
+
+
+@pytest.mark.parametrize("endpoint", HISTORY)
+def test_history_rates_never_convert_amounts(endpoint):
+    text = (
+        '{"limit":100,"amount":78.40,"planned":-3,"limit_planned":1.10,'
+        '"rollover_amount":-0.0,"rollover_amount_planned":2,'
+        '"currency":{"code":"GBP","rate":0.85,"main_rate":4}}'
+    )
+    (item,) = history_items(endpoint, text)
+    for name, expected in zip(
+        HISTORY_MONEY, ["100", "1.10", "78.40", "-3", "-0.0", "2"]
+    ):
+        exact(getattr(item, name), expected)
+    exact(item.currency.rate, "0.85")
+
+
+def test_swapped_budget_scope_is_a_mismatch():
+    swapped = (("to", "2026-01-31"), ("from", "2026-01-01"))
+    wire = Wire([])
+    with make(wire) as client, pytest.raises(ValueError):
+        made = sdk.SyncCheckpoint(resource="budgets", scope=swapped, value="v")
+        client.budgets.sync(**DATES, checkpoint=made)
+    text = json.dumps(
+        {
+            "version": 1,
+            "resource": "budgets",
+            "scope": [list(pair) for pair in swapped],
+            "value": "v",
+        }
+    )
+    with make(wire) as client, pytest.raises(ValueError):
+        client.budgets.sync(**DATES, checkpoint=sdk.SyncCheckpoint.from_json(text))
+    assert wire.requests == []
+    # The sorted form of the same pairs is accepted, proving the order matters.
+    ok = Wire([spage("a", modified="v2")])
+    with make(ok) as client:
+        run = client.budgets.sync(**DATES, checkpoint=budget_checkpoint("v"))
+        assert [item.id for item in run] == ["a"]
+    assert query(ok.requests[0])["since"] == "v"
+
+
+@pytest.mark.parametrize("endpoint", CALLS)
+def test_calls_are_quiet(endpoint, caplog, capsys, recwarn):
+    caplog.set_level(logging.DEBUG)
+    for step in (
+        reply(sample_any(endpoint)),
+        reply(b"{}", 403),
+        reply(b"not json"),
+        httpx.ConnectError,
+    ):
+        wire = Wire([step])
+        with make(wire, retry=NO_RETRY) as client:
+            try:
+                read_any(client, endpoint)
+            except errors.ToshlError:
+                pass
+    invalid = {
+        "budgets.get": {"id": ""},
+        "history": {"budget_id": ""},
+        "currencies": {"types": "x"},
+        "summary": {"currency": ""},
+    }
+    resource = split(endpoint)[0]
+    kwargs = invalid.get(endpoint) or invalid.get(resource) or {"from_date": WHEN}
+    wire = Wire([])
+    with make(wire) as client, pytest.raises((TypeError, ValueError)):
+        consume(call_any(client, endpoint, **kwargs))
+    assert wire.requests == []
+    assert_quiet(caplog, capsys, recwarn)

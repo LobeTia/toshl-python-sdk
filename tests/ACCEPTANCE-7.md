@@ -1,6 +1,6 @@
 # Issue #7 acceptance handoff
 
-Contract: [docs/contracts/issue-7.md](../docs/contracts/issue-7.md) at `83a1d87`
+Contract: [docs/contracts/issue-7.md](../docs/contracts/issue-7.md) at `d1e7dbd`
 (head of draft PR `qa/7-additional-reads`), with the M1a and #2 to #6 contracts
 that stay in force. This handoff adds only
 `tests/test_additional_reads_acceptance.py` and this report; the 7,262
@@ -60,7 +60,7 @@ Queries are compared as exact decoded dicts, with no repeated keys.
 | Privacy of models, resources, `Page`, iterators, runs, checkpoints and errors (values, query, dates, IDs); no logs other than `httpx`/`httpcore` | `test_models_resources_and_pages_are_private`, `test_constructed_models_are_private`, `test_errors_do_not_disclose_query_ids_or_payload`, `test_pagination_errors_do_not_disclose_ids_or_dates`, `test_sync_is_private`, `test_budget_checkpoint_repr_shows_only_resource` |
 | Lifecycle: closed client, owned context after error, injected client origin/auth/redirect/timeout, close mid-iteration | `test_closed_client_sends_nothing`, `test_owned_context_closes_after_error`, `test_injected_client_cannot_change_origin_auth_or_redirects`, `test_close_mid_iteration_yields_received_items_only` |
 
-Case count: 4,803 new cases in 103 test functions.
+Case count: 5,081 new cases in 117 test functions.
 
 No real network, credentials, sleeps or wall clock: retry tests inject `sleep`,
 `clock` and `jitter`; the default test policy fails on any sleep. No skips,
@@ -76,12 +76,12 @@ Build, `twine check`, Ruff and mypy on `src` passed; the acceptance step
 reported:
 
 ```text
-4799 failed, 7266 passed
+5077 failed, 7266 passed
 ```
 
 The 7,266 passes are the 7,262 historical tests plus the four cases of
 `test_checkpoint_rejects_lookalike_resources`, which guard against accepting
-names such as `Budgets` or `history` and pass today by design. All 4,799
+names such as `Budgets` or `history` and pass today by design. All 5,077
 failures are in the new file. Every failure is the missing API:
 AttributeError for `client.budgets`, `client.budget_history`,
 `client.currencies`, `client.summary` and the six model names, and
@@ -93,36 +93,37 @@ acceptance step stopped the script.
 Static checks on tests, passing: `ruff format --check --isolated tests` and
 `ruff check --isolated --select E4,E7,E9,F tests` (Ruff 0.17.6).
 
-## Gaps found (QA/PM to decide)
+## Decided gaps to tests
 
-1. History wire names: the contract does not name them. Tests use `from` and
-   `to` (the history list docs and "required date bounds").
-2. Budget flag wire names `has_problem` and `one_iteration_only`, and the
-   summary `currency` key, are taken from the docs; the contract lists only
-   the Python names.
-3. Whether `budget_id` may also be passed by keyword. Not tested; tests
-   pass it positionally only.
-4. Whether `budget_history` has `get`, or `summary` has list methods. Not
-   tested.
-5. Budget-family models may define fields beyond those listed. #5 decided
-   this only for `Entry`. Tests require the listed fields and forbid fields
-   named `problem`, `median`, `byday`, `bymonthday`, `bysetpos`, since those
-   "stay in extra".
-6. #5 decided gaps assumed to carry over to the new models: empty strings in
-   ID lists kept, exponent and `-0.0` money tokens exact, integer tokens only,
-   whole-page rejection with nothing yielded, legacy `deleted` 0/1 only on
-   `Budget.deleted` (other booleans strict).
-7. `Summary.budget`'s nested `Budget` follows every Budget rule, including
-   legacy `deleted`; tests apply the full Budget matrix through the summary.
-8. An empty-string currency key (`{"": {}}`) is a `str` code by the letter of
-   the contract. Not tested.
-9. Relative history links (`history?page=1`, `../b1/history?page=1`) are
-   treated as safe because they resolve to the exact encoded path (#4).
-10. `examples/budgets.py` and scope docstrings are QA/PM checks, not tested.
-11. Contract "Unspecified" items are not asserted: summary amount currency
-    without `currency`, duplicate currency keys, server behavior of `expand`
-    and `one_iteration_only`, error precedence, PaginationError before or
-    after its page yields, where a closed client raises in sync.
+| Decided gap | Tests |
+| --- | --- |
+| Wire names: history `from`/`to`; `has_problem`, `one_iteration_only`, summary `currency` unchanged | `test_history_wire_names_are_from_and_to`, `test_history_query`, `test_budget_full_query`, `test_budget_single_filters`, `test_summary_full_query`, `test_summary_single_filters` |
+| `budget_id` first parameter, positional or keyword (`POSITIONAL_OR_KEYWORD`); same path and validation by keyword | `test_signatures_and_defaults`, `test_history_budget_id_by_keyword`, `test_history_budget_id_keyword_is_validated` |
+| Only listed methods are contracted: absence is asserted only where the contract states it (no page, iterator or sync methods on currencies; no sync on history or summary) | `test_resources_offer_only_the_contract_methods` |
+| Extra dataclass fields allowed, never `problem`, `median`, `byday`, `bymonthday`, `bysetpos` | `test_model_exports_are_keyword_dataclasses` (subset check plus exclusions) |
+| #5 rulings on every new model: empty ID-list strings kept; exact finite money (exponents, `-0.0`, trailing zeros); integer tokens only; one bad element rejects the page and iterators yield nothing; legacy 0/1 only on `deleted` | `test_budget_id_lists_keep_empty_strings_order_and_duplicates`, `test_exact_*_amounts`, `test_*_integers_*`, `test_currency_precision_*`, `test_summary_counts_*`, `test_one_malformed_element_rejects_the_page`, `test_malformed_later_page_yields_only_earlier_pages`, the malformed matrices (strict `rollover`, `rollover_override`, `recalculated`, `fixed`) |
+| `Summary.budget` follows all Budget rules, including legacy `deleted` | every `BUDGET_SITES` test includes `summary.get`, including `test_budget_tombstones_and_legacy_deleted` |
+| Empty currency key raises ResponseDecodeError | `test_empty_currency_key_is_rejected` |
+| Exact raw path equality (`%e9` vs `%E9`, `%61` vs `a`): reason `unsafe`, no request | `test_history_links_to_another_encoding_are_unsafe`, `test_hostile_next_is_never_requested` (`percent-encoded-path`, `encoded-id`) |
+| 403 on a later page: PermissionDeniedError, exactly one request for that page, earlier items yielded | `test_403_on_a_later_page_is_not_retried` |
+| 403 `Retry-After` parsed (seconds, HTTP-date with the policy clock, invalid gives None), no retry or sleep | `test_403_retry_after_is_parsed_without_retry` |
+| Amounts never converted: summary `currency` only on the wire; budget and history `rate`/`main_rate` never change amounts | `test_summary_currency_argument_leaves_amounts_as_sent`, `test_budget_rates_never_convert_amounts`, `test_history_rates_never_convert_amounts` |
+| Swapped budget scope order is a mismatch (ValueError from construction, `from_json` or `sync`), no request | `test_swapped_budget_scope_is_a_mismatch` |
+| No logs, no stdout or stderr, no warnings | `assert_quiet` in `test_calls_are_quiet` (success, 403, decode, transport and validation paths on every call), the privacy tests, `test_validation_messages_are_fixed_text`, `test_sync_scope_mismatch_raises_before_any_request` |
+
+`test_closed_client_sends_nothing` asserts RuntimeError, an empty request
+list and a closed owned transport on every call.
+
+## Remaining gaps (not asserted)
+
+1. `examples/budgets.py` and the scope docstrings are QA/PM checks.
+2. The contract's "Unspecified" items: summary amount currency without
+   `currency` (the conversion test only compares values), duplicate currency
+   keys, server behavior of `expand` and `one_iteration_only`, error
+   precedence, whether a PaginationError comes before or after its page is
+   yielded, and where a closed client raises in sync.
+3. Other methods on resources (for example `budget_history.get`) are neither
+   required nor forbidden.
 
 ## Limits
 
