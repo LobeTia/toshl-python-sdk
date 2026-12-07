@@ -6,6 +6,8 @@ from typing import Self
 import httpx
 
 from ._profile import Profile, _parse_profile
+from ._rate_limit import RateLimit
+from ._retry import RetryPolicy
 from ._transport import _Transport
 
 
@@ -19,7 +21,10 @@ class _MeResource:
 
 
 class ToshlClient:
-    """Reusable Toshl client. Injected HTTP clients remain caller-owned."""
+    """Reusable Toshl client. Injected HTTP clients remain caller-owned.
+
+    Reads are retried according to ``retry``; None means ``RetryPolicy()``.
+    """
 
     def __init__(
         self,
@@ -28,6 +33,7 @@ class ToshlClient:
         http_client: httpx.Client | None = None,
         transport: httpx.BaseTransport | None = None,
         timeout: httpx.Timeout | float | None = None,
+        retry: RetryPolicy | None = None,
     ) -> None:
         if not isinstance(token, str):
             raise TypeError("Token must be a string.")
@@ -35,8 +41,17 @@ class ToshlClient:
             raise ValueError("Token must not be blank.")
         if http_client is not None and transport is not None:
             raise ValueError("Supply either http_client or transport, not both.")
-        self._transport = _Transport(token, http_client, transport, timeout)
+        if retry is None:
+            retry = RetryPolicy()
+        elif not isinstance(retry, RetryPolicy):
+            raise TypeError("retry must be a RetryPolicy or None.")
+        self._transport = _Transport(token, http_client, transport, timeout, retry)
         self.me = _MeResource(self._transport)
+
+    @property
+    def rate_limit(self) -> RateLimit | None:
+        """Quota from the latest HTTP response; None before any or if absent."""
+        return self._transport.rate_limit
 
     def close(self) -> None:
         """Close owned resources; subsequent requests fail locally."""

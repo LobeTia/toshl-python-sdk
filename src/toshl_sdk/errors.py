@@ -41,7 +41,9 @@ class HTTPError(ToshlError):
     """An unsuccessful HTTP status with optional API details.
 
     ``error_id``, ``description`` and ``fields`` are untrusted server data,
-    deliberately omitted from default exception rendering.
+    deliberately omitted from default exception rendering. ``retry_after`` is
+    the response's parsed ``Retry-After`` delay in seconds, or None when the
+    header is absent or invalid.
     """
 
     def __init__(
@@ -51,11 +53,13 @@ class HTTPError(ToshlError):
         error_id: str | None = None,
         description: str | None = None,
         fields: list[dict[str, object]] | None = None,
+        retry_after: float | None = None,
     ) -> None:
         self.status_code = status_code
         self.error_id = error_id
         self.description = description
         self.fields = fields if fields is not None else []
+        self.retry_after = retry_after
         super().__init__(f"Toshl API returned HTTP {status_code}.")
 
 
