@@ -12,6 +12,7 @@ Each issue's acceptance contract lives in docs/contracts/. Read every contract b
 - [Issue #2: bounded read retries and rate-limit metadata](docs/contracts/issue-2.md)
 - [Issue #3: account, category and tag reads](docs/contracts/issue-3.md)
 - [Issue #4: safe lazy pagination and page metadata](docs/contracts/issue-4.md)
+- [Issue #5: typed entry reads and date filters](docs/contracts/issue-5.md)
 
 Only QA/PM edits AGENTS.md, CLAUDE.md and docs/contracts/. Every other role treats them as read-only.
 

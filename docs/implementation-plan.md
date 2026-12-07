@@ -18,8 +18,8 @@ from toshl_sdk import ToshlClient
 with ToshlClient(token=os.environ["TOSHL_TOKEN"]) as client:
     account_page = client.accounts.list(per_page=100)
     for entry in client.entries.iter_all(
-        date_from=date(2026, 1, 1),
-        date_to=date(2026, 12, 31),
+        from_date=date(2026, 1, 1),
+        to_date=date(2026, 12, 31),
     ):
         consume(entry)  # application-owned processing
 ```

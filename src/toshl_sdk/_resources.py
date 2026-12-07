@@ -9,7 +9,7 @@ from ._models import Account, Category, Tag, _parse_model, _ResourceModel
 from ._pagination import Page, _check_max_pages, _Paginator
 from ._transport import _Transport
 
-_Model = TypeVar("_Model", bound=_ResourceModel)
+_Model = TypeVar("_Model")
 
 
 def _integer(value: int, minimum: int, maximum: int | None = None) -> str:
@@ -84,7 +84,7 @@ class _ReadResource(Generic[_Model]):
         return self._parse(data)
 
     def _parse(self, data: object) -> _Model:
-        return cast(_Model, _parse_model(data, self._model))
+        return cast(_Model, _parse_model(data, cast(type[_ResourceModel], self._model)))
 
     def _pages(self, params: dict[str, str]) -> _Paginator[_Model]:
         return _Paginator(self._transport, self._path, params, self._parse)

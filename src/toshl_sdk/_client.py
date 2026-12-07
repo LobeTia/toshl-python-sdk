@@ -5,6 +5,7 @@ from typing import Self
 
 import httpx
 
+from ._entries import _Entries
 from ._profile import Profile, _parse_profile
 from ._rate_limit import RateLimit
 from ._resources import _Accounts, _Categories, _Tags
@@ -51,6 +52,7 @@ class ToshlClient:
         self.accounts = _Accounts(self._transport)
         self.categories = _Categories(self._transport)
         self.tags = _Tags(self._transport)
+        self.entries = _Entries(self._transport)
 
     @property
     def rate_limit(self) -> RateLimit | None:
