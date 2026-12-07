@@ -1,6 +1,6 @@
 # Toshl Python SDK implementation plan
 
-Build a small, typed SDK for reliable access to Toshl financial data. The repository is now public. M1a (package and profile-read foundation) is complete in PR #1; the rest of the milestones below remain planned. GitHub issues #2–#11 are the source of truth for additional work.
+Build a small, typed SDK for reliable access to Toshl financial data. The repository is now public. The profile-read foundation landed in PR #1, retries and rate-limit metadata in PR #15, and single-page account/category/tag reads are implemented in PR #16. The remaining work is tracked in GitHub issues #4–#11.
 
 ## Scope and proposed interface
 
@@ -24,7 +24,7 @@ with ToshlClient(token=os.environ["TOSHL_TOKEN"]) as client:
         consume(entry)  # application-owned processing
 ```
 
-Resource methods use `get(id)`, `list(...) -> Page[T]`, and `iter_all(...) -> Iterator[T]`. A page exposes items, next-page information, and response metadata. Iteration is lazy and performs no additional request until needed. Map Python parameter names to API wire names centrally.
+Implemented resource methods use `get(id)` and `list(...) -> list[T]` for one explicit page. Issue #4 will add a separately named page API and `iter_all(...) -> Iterator[T]`, preserving the existing single-page list method. A page exposes items, next-page information, and response metadata. Iteration is lazy and performs no additional request until needed. Map Python parameter names to API wire names centrally.
 
 ## Package structure
 
@@ -126,6 +126,6 @@ Acceptance criteria: reproducible build instructions, clean-environment installa
 
 ## Next implementation session
 
-Select one GitHub issue. Issue #2 completes bounded retries and rate-limit metadata; issues #3 and #4 begin resource coverage and pagination. Follow AGENTS.md: independent test author, QA/PM review and frozen baseline, then a different implementation author. Do not implement the whole roadmap in one session.
+Select one GitHub issue. Issue #4 adds pagination on top of the implemented resource reads; issue #5 adds entries after pagination is ready. Follow AGENTS.md: independent test author, QA/PM review and frozen baseline, then a different implementation author. Do not implement the whole roadmap in one session.
 
 Rationale and source links: [Research and decisions](research.md).

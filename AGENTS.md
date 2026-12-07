@@ -22,9 +22,11 @@ GitHub CI runs the approved tests from the commit pinned in .github/acceptance-t
 
 ## GitHub issue tracking
 
-GitHub issues are the source of truth for additional work: https://github.com/LobeTia/toshl-python-sdk/issues. Select one issue before starting; include its number in the branch/task and PR. Record scope, dependencies, acceptance criteria, test baseline, validation, and completion in that issue. Do not silently expand scope or start the whole roadmap. QA/PM updates issue status after review. Current backlog: #3 account/category/tag reads, #4 pagination, #5 entries, #6 incremental sync, #7 additional reads, #8 writes, #9 async, #10 OAuth, #11 releases.
+GitHub issues are the source of truth for additional work: https://github.com/LobeTia/toshl-python-sdk/issues. Select one issue before starting; include its number in the branch/task and PR. Record scope, dependencies, acceptance criteria, test baseline, validation, and completion in that issue. Do not silently expand scope or start the whole roadmap. QA/PM updates issue status after review. Current backlog after issue #3: #4 pagination, #5 entries, #6 incremental sync, #7 additional reads, #8 writes, #9 async, #10 OAuth, #11 releases.
 
-## Selected issue #3 Account category and tag reads
+## Issue #3 Account category and tag reads
+
+Implemented in PR #16 with independent test baseline 654a59d67fc32a9b6668cec9d00f9885856e20c6. QA/PM independently validated all 1,221 installed-wheel tests; required CI checks gate merge.
 
 This contract adds single-page reads; issue #4 owns automatic pagination and page metadata. The earlier plan's Page return shape is deferred: for this issue `list()` returns a plain typed list for one requested page. Future pagination must preserve that method or introduce a separately named page API. No Link following or sync checkpoint promises in this issue.
 
