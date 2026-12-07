@@ -1000,7 +1000,8 @@ def test_create_custom_outside_the_tree_raises_type_error(custom):
 VALID_CREATE = [
     ("amount", Decimal("999999999999999.99"), Num("999999999999999.99")),
     ("amount", Decimal("-999999999999999.99"), Num("-999999999999999.99")),
-    ("amount", Decimal("9.99999999999999E+14"), Num("9.99999999999999E+14")),
+    ("amount", Decimal("9.99999999999999E+14"), Num("999999999999999")),
+    ("amount", Decimal("1E+14"), Num("1E+14")),
     ("amount", Decimal("-0.0"), Num("-0.0")),
     ("currency", "AB", {"code": "AB"}),
     ("currency", "ABCDEFGHIJ", {"code": "ABCDEFGHIJ"}),

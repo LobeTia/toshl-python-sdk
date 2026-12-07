@@ -123,6 +123,14 @@ Remaining small ambiguities, asserted loosely or not at all:
 5. A non-empty, non-whitespace 2xx body on delete is not asserted.
 6. Docstrings (scope, ServerError caveat, 409 guidance) are QA/PM checks.
 
+## Test corrections
+
+- `test_create_accepts_boundary_values`: the `Decimal("9.99999999999999E+14")`
+  case now expects `999999999999999`, its exact `str(Decimal)` token (exponent
+  0), as the contract requires; the old `9.99999999999999E+14` expectation
+  contradicted it. An added `Decimal("1E+14")` case keeps exponent coverage
+  (`str()` is `1E+14`; `1E+20` would be outside the amount range).
+
 ## Limits
 
 Python 3.14 was not run locally. No assertion has run against a working
