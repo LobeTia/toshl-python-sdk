@@ -22,9 +22,11 @@ GitHub CI runs the approved tests from the commit pinned in .github/acceptance-t
 
 ## GitHub issue tracking
 
-GitHub issues are the source of truth for additional work: https://github.com/LobeTia/toshl-python-sdk/issues. Select one issue before starting; include its number in the branch/task and PR. Record scope, dependencies, acceptance criteria, test baseline, validation, and completion in that issue. Do not silently expand scope or start the whole roadmap. QA/PM updates issue status after review. Current backlog after issue #3: #4 pagination, #5 entries, #6 incremental sync, #7 additional reads, #8 writes, #9 async, #10 OAuth, #11 releases.
+GitHub issues are the source of truth for additional work: https://github.com/LobeTia/toshl-python-sdk/issues. Select one issue before starting; include its number in the branch/task and PR. Record scope, dependencies, acceptance criteria, test baseline, validation, and completion in that issue. Do not silently expand scope or start the whole roadmap. QA/PM updates issue status after review. Current backlog after issue #4: #5 entries, #6 incremental sync, #7 additional reads, #8 writes, #9 async, #10 OAuth, #11 releases.
 
-## Issue #4: safe lazy pagination and page metadata
+## Completed issue #4: safe lazy pagination and page metadata
+
+Accepted in PR #17 with 2,593 passing independent tests on Python 3.11 and 3.14. Test baseline: 641400f1815a86a1bb24e14d91f58adb53746286. Behaviors the contract leaves open (tests/ACCEPTANCE-4.md) were decided by the implementation and are recorded in PR #17; they are not promises until a later contract freezes them.
 
 Adds a page API and lazy iteration for accounts, categories and tags. Issue #3's `list()` is unchanged: one requested page, plain list, no Link following. Entries (#5) must reuse the same machinery. No sync checkpoint promises, no conditional requests (ETag/If-None-Match); 304 stays an HTTPError as today.
 
