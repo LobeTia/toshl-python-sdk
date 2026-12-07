@@ -63,3 +63,29 @@ The docs mark `from`/`to` required, say both must be set to filter by date, and 
 - The existing 2,593 tests stay unchanged and passing. The test author adds only `tests/test_entries_acceptance.py` and `tests/ACCEPTANCE-5.md`.
 
 Verified primary references: [entry fields](https://developer.toshl.com/docs/entries/), [list entries](https://developer.toshl.com/docs/entries/list/), [get entry](https://developer.toshl.com/docs/entries/get/), [entry locations](https://developer.toshl.com/docs/entries/locations/), [bank imports](https://developer.toshl.com/docs/bank/imports/), [API overview: pagination](https://developer.toshl.com/docs/). Transfer, repeat and pending shapes come from the entry fields page. Python names, strictness, empty-sequence rejection and the fields left in `extra` are project decisions.
+
+## Decided gaps
+
+QA/PM rulings on the test author's gaps (tests/ACCEPTANCE-5.md) and the test review. These are part of the contract.
+
+- `get` takes only `id`; "same keywords" applies to the four list methods.
+- `extra` on every entry model defaults to a new empty dict per instance, never None and never shared. `Entry` requires `id`; constructing it without one raises TypeError.
+- `from_date`/`to_date` accept `datetime.date` and its subclasses, except `datetime.datetime` and its subclasses (TypeError).
+- Integer fields accept JSON integer tokens only. `1.0`, `1e2`, bools and strings raise ResponseDecodeError.
+- Amounts and rates accept any finite JSON number, including exponent forms such as `1E+2` and `-2.5e-3`. The Decimal keeps the exact digits, exponent and sign of the JSON token, including `-0.0` and trailing zeros (`1.10` stays `Decimal("1.10")`).
+- A list response is rejected as a whole: when any element is malformed (missing `id`, wrong type, invalid date), `list` and `list_page` raise ResponseDecodeError and the iterators raise it without yielding any item of that page.
+- Link query keys are compared after percent-decoding. `%21tags` is the effective key `!tags`, so the effective value wins and the key is not appended a second time.
+- Repeat detection uses every page requested in the iteration: a 0, 1, 2, 1 cycle raises PaginationError (`repeated`) before requesting page 1 again.
+- The entries paginator applies every #4 target rule. Tests cover the full #4 hostile set for entries: userinfo, port, protocol-relative foreign host, trailing slash, fragment, percent-encoded path, backslash or whitespace, duplicate, missing or non-digit `page`, and several distinct `next` targets.
+- Error details (`error_id`, `description`, `fields`) are parsed from a JSON body for every non-2xx status, including 3xx, as M1a's HTTPError does.
+- Filter sequences must be real sequences: sets, dicts and other non-sequence iterables raise TypeError.
+- Get IDs travel as exactly one path segment that percent-decodes back to the literal ID. The exact escaping of characters such as `!` is unspecified; tests must not demand it.
+- No SDK call emits log records on any logger other than `httpx` and `httpcore`.
+- `scope entries:r` is documented in the `client.entries` docstring; QA/PM checks it, not the tests.
+
+## Unspecified
+
+Nothing here is promised, and tests must not assert it.
+
+- Which error wins when several arguments are invalid at once.
+- Whether the SDK mutates decoded input data (not observable black-box).
