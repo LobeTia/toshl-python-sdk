@@ -102,12 +102,30 @@ Amounts, descriptions, tags, IDs, dates, `modified`, custom data, bodies and Loc
 
 ## Decided gaps
 
+- Create sends `currency` as `{"code": X}` and dates as `YYYY-MM-DD`. `amount` accepts `Decimal` or `int` (converted exactly), never float. Date arguments follow #5 (`date` and subclasses, not `datetime`).
+- Only None is omitted. Values such as `[]`, `{}` and `""` are sent as given; `None` on desc, tags or completed means unset (omitted).
+- Copied read values are sent exactly as read: never trimmed, truncated, normalized or re-validated. Validation applies only to explicit changes. This includes long `desc` values and whitespace in IDs and tags.
+- Nested parts keep unknown keys: on update, `currency.extra`, `split.extra` and `import.extra` go back merged into their objects. `split` and `import` omit only None subfields. Images keep every key except the four read-only ones.
+- Currency: setting the same code is no change (rate, fixed and extra stay). A different code sends exactly `{"code": new}`.
+- `custom` and other free-form values accept only dict (str keys), list, str, int, bool, None and finite Decimal. They are deep-copied when the request is built. Cycles and non-finite numbers raise ValueError before anything is sent.
+- A wrong request type passed to create or update raises TypeError.
+- delete refuses only entries with `repeat` or `transaction`. Its pre-read follows #5 get. A pre-read whose `id` differs from the requested ID raises ResponseDecodeError and sends no DELETE.
+- Location: absent means the id comes from the body. Present but unusable (any port including 443, a trailing-dot host, a trailing slash, extra segments, or a segment decoding to blank, `.` or `..`) raises WriteResponseError, even if the body is usable. When the id is unverified (unusable Location, mismatch or bad body), `WriteResponseError.entry_id` is None.
+- An update 2xx body whose `id` differs from the request raises WriteResponseError. A body that is empty or only whitespace counts as empty: update returns None and create takes the id from Location.
+- Transport failures: only ConnectError, ConnectTimeout and PoolTimeout mean not sent. Every other failure is WriteOutcomeUnknown, whatever the HTTP status: any other httpx exception, including UnsupportedProtocol, ProxyError and failures while reading a response body, and any OSError.
+- Writes update `client.rate_limit` from any response received. A Retry-After on a write error is parsed into `retry_after` but never causes a sleep or retry.
+- WriteResponseError, UnsupportedEntryError and WriteOutcomeUnknown are raised without chaining (`__cause__` None, context suppressed), so no body or request is reachable through the exception chain. WriteOutcomeUnknown keeps `transport_error` as in M1a.
+- Docstrings for the scope, the ServerError caveat and the 409 guidance are checked by QA/PM, not by tests.
+
 - A full PUT through `from_entry` only. There is no merge-style patch (milestone 4).
 - `delete` takes an id and pre-reads it, because the repeat and transfer check needs fresh data.
 - Unknown entry fields block updates instead of being dropped.
 - A 202 counts as success: the docs say related data updates asynchronously.
 
 ## Unspecified
+
+- Whether a given validation failure is TypeError or ValueError, where this contract does not name it.
+- delete of an entry whose pre-read is a tombstone.
 
 - JSON key order and whitespace.
 - Whether Toshl accepts the nested read-only subfields that are not documented.
