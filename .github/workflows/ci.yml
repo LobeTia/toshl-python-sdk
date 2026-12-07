@@ -1,26 +1,20 @@
 name: SDK CI
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: sdk-ci-${{ github.ref }}
   cancel-in-progress: true
-# The approved test commit lives in .github/acceptance-test-commit. QA/PM pins it
-# after independent test review; the boundaries workflow stops other roles
-# from changing it.
-env:
-  PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+# The approved test commit lives in .github/acceptance-test-commit. QA/PM pins
+# it; the boundaries workflow checks that tests/ match it on re-pinning PRs.
 jobs:
   validate:
-    name: Python ${{ matrix.python }}
+    name: Validate
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ['3.11', '3.14']
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -28,51 +22,19 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
-          python-version: ${{ matrix.python }}
-      # Role boundaries are enforced by boundaries.yml, which runs from main's
-      # copy of the workflow so a branch cannot edit its own checks.
+          python-version: '3.14'
       - name: Basic repository checks
         run: |
           set -euo pipefail
           git diff --check
           test -s AGENTS.md
           test -s CLAUDE.md
-      - name: Determine package readiness
-        id: package
-        run: |
-          if [[ -f pyproject.toml ]]; then
-            echo 'ready=true' >> "$GITHUB_OUTPUT"
-          elif [[ -d tests || -d src ]]; then
-            echo 'Tests/source exist but package is missing; the test-first stage is expected to fail here.' >&2
-            exit 1
-          else
-            echo 'Planning/bootstrap only: no SDK validation claimed.'
-            echo 'ready=false' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Install validation tooling
-        if: steps.package.outputs.ready == 'true'
-        run: python -m pip install -r .github/ci-requirements.txt
-      - name: Build and install distribution
-        if: steps.package.outputs.ready == 'true'
-        run: |
-          python -m build
-          python -m twine check dist/*
-          test -f src/toshl_sdk/py.typed
-          tar -tzf dist/*.tar.gz | grep '/src/toshl_sdk/py.typed$'
-          python -m pip install dist/*.whl
-      - name: Lint and type check
-        if: steps.package.outputs.ready == 'true'
-        run: |
-          ruff check --isolated src
-          ruff format --check --isolated src
-          mypy --strict src/toshl_sdk
-      - name: Run independent acceptance tests
-        if: steps.package.outputs.ready == 'true'
+      - name: Export the approved acceptance tests
         run: |
           set -euo pipefail
-          ACCEPTANCE_TEST_COMMIT="$(tr -d '[:space:]' < .github/acceptance-test-commit)"
-          test -n "$ACCEPTANCE_TEST_COMMIT"
-          mkdir -p "$RUNNER_TEMP/approved-suite"
-          git archive "$ACCEPTANCE_TEST_COMMIT" tests | tar -x -C "$RUNNER_TEMP/approved-suite"
-          cd "$RUNNER_TEMP"
-          python -m pytest -p pytest_socket -c /dev/null --confcutdir="$RUNNER_TEMP/approved-suite/tests" --disable-socket "$RUNNER_TEMP/approved-suite/tests"
+          pin="$(tr -d '[:space:]' < .github/acceptance-test-commit)"
+          test -n "$pin"
+          mkdir -p "$RUNNER_TEMP/approved"
+          git archive "$pin" tests | tar -x -C "$RUNNER_TEMP/approved"
+      - name: Validate against the approved tests
+        run: scripts/validate.sh --python python --tests "$RUNNER_TEMP/approved/tests"
