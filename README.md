@@ -2,11 +2,11 @@
 
 An unofficial typed Python SDK for Toshl Finance. The repository is public; no PyPI release has been published.
 
-The first implementation supports authenticated profile reads through `ToshlClient.me.get()`, typed profile data, exact Decimal values in unknown JSON fields, structured errors, explicit timeouts, redirect prevention, and client cleanup. Reads are retried with bounded, jittered backoff that honors `Retry-After` (configure or disable with `RetryPolicy`, for example `RetryPolicy(max_retries=0)`), and `client.rate_limit` exposes the quota headers of the latest response. Python 3.11 or newer is required. Accounts, entries, pagination, writes, and OAuth are future work.
+The first implementation supports authenticated profile reads through `ToshlClient.me.get()`, typed profile data, exact Decimal values in unknown JSON fields, structured errors, explicit timeouts, redirect prevention, and client cleanup. Reads are retried with bounded, jittered backoff that honors `Retry-After` (configure or disable with `RetryPolicy`, for example `RetryPolicy(max_retries=0)`), and `client.rate_limit` exposes the quota headers of the latest response. Python 3.11 or newer is required. Account, category, and tag resources expose typed `get(id)` and single-page `list(...)` methods through `client.accounts`, `client.categories`, and `client.tags`. List methods accept explicit page/filter arguments and do not follow pagination links. Account balances and currency rates use exact Decimal values. Entries, automatic pagination, writes, and OAuth remain future work.
 
 ## Quality and contribution workflow
 
-Features so far passed 384 independently authored acceptance tests, with GitHub CI on Python 3.11 and 3.14. For each issue, tests are frozen before a separate agent implements the SDK. No live Toshl account calls were made.
+The suite contains 1,221 independently authored acceptance cases, validated locally against an installed wheel. GitHub CI gates changes on Python 3.11 and 3.14. For each issue, tests are frozen before a separate agent implements the SDK. No live Toshl account calls were made.
 
 - [GitHub issues](https://github.com/LobeTia/toshl-python-sdk/issues) track all additional work, including acceptance criteria and dependencies.
 - [Contributor instructions](AGENTS.md) define role separation, branch rules, the public contract, and validation commands.
