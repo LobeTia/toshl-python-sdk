@@ -7,6 +7,7 @@ from collections.abc import Iterator, Sequence
 from ._entry_models import Entry, _parse_entry
 from ._pagination import Page
 from ._resources import _put, _query, _ReadResource, _sequence, _text
+from ._sync import SyncCheckpoint, SyncRun
 from ._transport import _Transport
 
 
@@ -221,6 +222,41 @@ class _Entries(_ReadResource[Entry]):
                 search=search,
                 expand=expand,
             ),
+            max_pages,
+        )
+
+    def sync(
+        self,
+        *,
+        from_date: datetime.date,
+        to_date: datetime.date,
+        checkpoint: SyncCheckpoint | None = None,
+        per_page: int = 200,
+        max_pages: int = 10_000,
+    ) -> SyncRun[Entry]:
+        """Incremental read of changed and deleted entries; needs ``entries:r``."""
+        return self._sync(
+            self._params(
+                from_date=from_date,
+                to_date=to_date,
+                page=0,
+                per_page=per_page,
+                since=None,
+                include_deleted=True,
+                type=None,
+                accounts=None,
+                categories=None,
+                tags=None,
+                locations=None,
+                exclude_categories=None,
+                exclude_tags=None,
+                exclude_locations=None,
+                repeat=None,
+                parent=None,
+                search=None,
+                expand=None,
+            ),
+            checkpoint,
             max_pages,
         )
 

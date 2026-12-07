@@ -63,6 +63,16 @@ class PaginationError(ResponseDecodeError):
         super().__init__(_PAGINATION_MESSAGES[reason])
 
 
+class CheckpointError(ResponseDecodeError):
+    """The first page of a sync run carried no usable ``Toshl-Modified`` value.
+
+    The message is fixed text and never contains header or item data.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("Toshl sync stopped: first page has no usable checkpoint.")
+
+
 class HTTPError(ToshlError):
     """An unsuccessful HTTP status with optional API details.
 

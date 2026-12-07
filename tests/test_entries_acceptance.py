@@ -7,6 +7,7 @@ import datetime
 import inspect
 import json
 import logging
+import re
 from decimal import Decimal
 from urllib.parse import unquote
 
@@ -258,7 +259,10 @@ def query(request):
 
 
 def texts(*values):
-    return "".join(repr(value) + str(value) for value in values)
+    rendered = "".join(repr(value) + str(value) for value in values)
+    # Default reprs embed memory addresses, whose hex digits can contain the
+    # numeric leak markers by chance. Addresses are not data: drop them.
+    return re.sub(r"0x[0-9a-fA-F]+", "0x", rendered)
 
 
 def sdk_logs(caplog):

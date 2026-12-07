@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from ._models import Account, Category, Tag, _parse_model, _ResourceModel
 from ._pagination import Page, _check_max_pages, _Paginator
+from ._sync import SyncCheckpoint, SyncRun, _scope_of
 from ._transport import _Transport
 
 _Model = TypeVar("_Model")
@@ -88,6 +89,32 @@ class _ReadResource(Generic[_Model]):
 
     def _pages(self, params: dict[str, str]) -> _Paginator[_Model]:
         return _Paginator(self._transport, self._path, params, self._parse)
+
+    def _sync(
+        self,
+        params: dict[str, str],
+        checkpoint: SyncCheckpoint | None,
+        max_pages: int,
+    ) -> SyncRun[_Model]:
+        resource = self._path.lstrip("/")
+        scope = _scope_of(params)
+        if checkpoint is not None:
+            if not isinstance(checkpoint, SyncCheckpoint):
+                raise TypeError("checkpoint must be a SyncCheckpoint or None.")
+            if checkpoint.resource != resource or checkpoint.scope != scope:
+                raise ValueError("Checkpoint does not match this sync.")
+            params["since"] = checkpoint.value
+        _check_max_pages(max_pages)
+        return SyncRun(self._sync_pages(params), resource, scope, max_pages)
+
+    def _sync_pages(self, params: dict[str, str]) -> _Paginator[_Model]:
+        return _Paginator(
+            self._transport,
+            self._path,
+            params,
+            self._parse,
+            ignore=frozenset({"since", "include_deleted", "from", "to"}),
+        )
 
     def _list(self, params: dict[str, str]) -> list[_Model]:
         return self._pages(params).page().items
@@ -203,6 +230,20 @@ class _Accounts(_ReadResource[Account]):
                 ids=ids,
                 status=status,
             ),
+            max_pages,
+        )
+
+    def sync(
+        self,
+        *,
+        checkpoint: SyncCheckpoint | None = None,
+        per_page: int = 200,
+        max_pages: int = 10_000,
+    ) -> SyncRun[Account]:
+        """Incremental read of changes and deletions; requires ``accounts:r``."""
+        return self._sync(
+            self._params(per_page=per_page, include_deleted=True),
+            checkpoint,
             max_pages,
         )
 
@@ -328,6 +369,20 @@ class _Categories(_ReadResource[Category]):
                 type=type,
                 search=search,
             ),
+            max_pages,
+        )
+
+    def sync(
+        self,
+        *,
+        checkpoint: SyncCheckpoint | None = None,
+        per_page: int = 200,
+        max_pages: int = 10_000,
+    ) -> SyncRun[Category]:
+        """Incremental read of changes and deletions; requires ``categories:r``."""
+        return self._sync(
+            self._params(per_page=per_page, include_deleted=True),
+            checkpoint,
             max_pages,
         )
 
@@ -488,6 +543,20 @@ class _Tags(_ReadResource[Tag]):
                 used_with_tags_min=used_with_tags_min,
                 used_with_categories=used_with_categories,
             ),
+            max_pages,
+        )
+
+    def sync(
+        self,
+        *,
+        checkpoint: SyncCheckpoint | None = None,
+        per_page: int = 50,
+        max_pages: int = 10_000,
+    ) -> SyncRun[Tag]:
+        """Incremental read of changes and deletions; requires ``tags:r``."""
+        return self._sync(
+            self._params(per_page=per_page, include_deleted=True),
+            checkpoint,
             max_pages,
         )
 

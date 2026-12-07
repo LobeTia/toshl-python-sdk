@@ -93,3 +93,7 @@ Nothing here is promised, and tests must not assert it.
 - Whether the SDK mutates decoded input data (not observable black-box).
 - Carried over from #4: whether a PaginationError is raised before or after its page is yielded; whether whitespace, control-character, backslash, bad-page and several-next defects report `malformed` or `unsafe`; and `list_page`'s `next_page` for duplicate link keys or several next targets.
 - The sign of an integer `-0` token.
+
+## Test corrections
+
+- QA/PM, during issue #6: `texts()` in tests/test_entries_acceptance.py now strips memory addresses (`0x...`) before leak checks. Default reprs embed addresses whose hex digits can contain the numeric leak markers (`1987`, `9265`, `31415`), which made `test_models_resources_and_pages_are_private` fail at random on Python 3.14. No contract rule changed.
