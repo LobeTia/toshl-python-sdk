@@ -3,7 +3,7 @@
 import json
 from collections.abc import Callable
 from decimal import Decimal
-from typing import NoReturn
+from typing import NamedTuple, NoReturn
 
 import httpx
 
@@ -70,6 +70,14 @@ def _is_retryable(error: errors.ToshlError) -> bool:
     return isinstance(error, (errors.ConnectionError, errors.TimeoutError))
 
 
+class _Reply(NamedTuple):
+    """Decoded body and headers of a call's final response, and its query."""
+
+    data: object
+    headers: httpx.Headers
+    query: str
+
+
 class _Transport:
     def __init__(
         self,
@@ -106,6 +114,9 @@ class _Transport:
             raise RuntimeError("Toshl client is closed.")
 
     def get(self, path: str, params: dict[str, str] | None = None) -> object:
+        return self.fetch(path, params).data
+
+    def fetch(self, path: str, params: dict[str, str] | None = None) -> _Reply:
         policy = self._retry
         waited = 0.0
         retry_number = 0
@@ -129,7 +140,7 @@ class _Transport:
                 policy.sleep(delay)
                 waited += delay
 
-    def _get_once(self, path: str, params: dict[str, str] | None) -> object:
+    def _get_once(self, path: str, params: dict[str, str] | None) -> _Reply:
         self.check_open()
         # Construct independently of injected client defaults (URL, query, auth).
         request = httpx.Request(
@@ -159,6 +170,10 @@ class _Transport:
                 raise _http_error(response, self._retry.clock)
             if response.status_code != 200:
                 raise errors.ResponseDecodeError("Expected HTTP 200 for resource.")
-            return _decode(response.content)
+            return _Reply(
+                _decode(response.content),
+                response.headers,
+                request.url.query.decode("ascii", "replace"),
+            )
         finally:
             response.close()

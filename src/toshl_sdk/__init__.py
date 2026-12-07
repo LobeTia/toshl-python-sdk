@@ -3,6 +3,7 @@
 from . import errors
 from ._client import ToshlClient
 from ._models import Account, Category, Currency, Tag
+from ._pagination import Page
 from ._profile import Profile
 from ._rate_limit import RateLimit
 from ._retry import RetryPolicy
@@ -11,6 +12,7 @@ __all__ = [
     "Account",
     "Category",
     "Currency",
+    "Page",
     "Profile",
     "RateLimit",
     "RetryPolicy",
