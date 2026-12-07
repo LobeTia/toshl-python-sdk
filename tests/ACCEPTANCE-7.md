@@ -125,6 +125,16 @@ list and a closed owned transport on every call.
 3. Other methods on resources (for example `budget_history.get`) are neither
    required nor forbidden.
 
+## Test corrections
+
+- `test_each_page_retries_independently_with_same_query`: the next link now
+  points to the start page + 1 (3 + 1 for budgets, 2 + 1 for history), since
+  #4 takes the next page from the link; the old `?page=1` contradicted the
+  start + 1 assertion.
+- `test_sync_interruption_then_replay[break]`: a `break` only pauses a run
+  (#6), so the test checks for no checkpoint instead of a finished run. The
+  close and error cases are unchanged.
+
 ## Limits
 
 Python 3.14 was not run locally. The malformed-field matrix for budgets runs on

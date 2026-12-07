@@ -1820,18 +1820,19 @@ def test_each_page_retries_independently_with_same_query(endpoint):
         clock=lambda: 0.0,
         jitter=lambda: 0.0,
     )
+    kwargs = PAGED_FULL[split(endpoint)[0]]
+    following = kwargs["page"] + 1 if "page" in kwargs else 1
     wire = Wire(
         [
             reply(b"{}", 503, [("Retry-After", "1")]),
             reply(
                 items_body(endpoint, "a"),
-                headers=[rel("?page=1"), ("X-RateLimit-Remaining", "9")],
+                headers=[rel(f"?page={following}"), ("X-RateLimit-Remaining", "9")],
             ),
             reply(b"{}", 429, [("Retry-After", "1")]),
             reply(items_body(endpoint, "b"), headers=[("X-RateLimit-Remaining", "7")]),
         ]
     )
-    kwargs = PAGED_FULL[split(endpoint)[0]]
     with make(wire, retry=policy) as client:
         yielded = list(call(client, endpoint, **kwargs))
         assert client.rate_limit == sdk.RateLimit(limit=None, remaining=7)
@@ -2229,7 +2230,9 @@ def test_sync_interruption_then_replay(stop):
             _, exc = drain(run)
             assert type(exc) is errors.ServerError
         no_checkpoint(run)
-        finished(run, wire)
+        # Per #6, break only pauses a run: no checkpoint, but not finished.
+        if stop != "break":
+            finished(run, wire)
     sent = list(wire.requests)
     replay = Wire([spage("a", modified="new", link="/budgets?page=1"), spage("a")])
     with make(replay) as client:
