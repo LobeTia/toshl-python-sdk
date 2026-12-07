@@ -1,0 +1,110 @@
+"""Single-request HTTP transport and strict JSON decoding."""
+
+import json
+from decimal import Decimal
+from typing import NoReturn
+
+import httpx
+
+from . import errors
+
+
+def _reject_constant(value: str) -> NoReturn:
+    raise ValueError("Invalid JSON numeric constant.")
+
+
+def _decode(content: bytes) -> object:
+    try:
+        result: object = json.loads(
+            content, parse_float=Decimal, parse_constant=_reject_constant
+        )
+        return result
+    except (ValueError, UnicodeError, RecursionError):
+        raise errors.ResponseDecodeError("Invalid JSON response.") from None
+
+
+def _http_error(response: httpx.Response) -> errors.HTTPError:
+    error_id = None
+    fields: list[dict[str, object]] = []
+    try:
+        data = _decode(response.content)
+    except errors.ResponseDecodeError:
+        data = None
+    if isinstance(data, dict):
+        identifier = data.get("id")
+        if isinstance(identifier, str):
+            error_id = identifier
+        raw_fields = data.get("fields")
+        if isinstance(raw_fields, list):
+            fields = [item for item in raw_fields if isinstance(item, dict)]
+    status = response.status_code
+    error_type = {
+        400: errors.ValidationError,
+        401: errors.AuthenticationError,
+        403: errors.PermissionDeniedError,
+        404: errors.NotFoundError,
+        409: errors.ConflictError,
+        429: errors.RateLimitError,
+    }.get(status, errors.ServerError if 500 <= status < 600 else errors.HTTPError)
+    return error_type(status, error_id=error_id, fields=fields)
+
+
+class _Transport:
+    def __init__(
+        self,
+        token: str,
+        http_client: httpx.Client | None,
+        transport: httpx.BaseTransport | None,
+        timeout: httpx.Timeout | float | None,
+    ) -> None:
+        self._auth = httpx.BasicAuth(token, "")
+        self._timeout = (
+            httpx.Timeout(connect=5, pool=5, read=30, write=30)
+            if timeout is None
+            else httpx.Timeout(timeout)
+        )
+        self._owned = http_client is None
+        self._client = (
+            http_client
+            if http_client is not None
+            else httpx.Client(transport=transport)
+        )
+        self._closed = False
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            if self._owned:
+                self._client.close()
+
+    def check_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("Toshl client is closed.")
+
+    def get_profile(self) -> object:
+        self.check_open()
+        # Construct independently of injected client defaults (URL, query, auth).
+        request = httpx.Request(
+            "GET",
+            "https://api.toshl.com/me",
+            headers={
+                "Accept": "application/vnd.toshl+json; version=1, application/json"
+            },
+            extensions={"timeout": self._timeout.as_dict()},
+        )
+        try:
+            response = self._client.send(
+                request, auth=self._auth, follow_redirects=False
+            )
+        except httpx.TimeoutException:
+            raise errors.TimeoutError("Toshl request timed out.") from None
+        except httpx.RequestError:
+            raise errors.ConnectionError("Toshl request failed.") from None
+        try:
+            if not 200 <= response.status_code < 300:
+                raise _http_error(response)
+            if response.status_code != 200:
+                raise errors.ResponseDecodeError("Expected HTTP 200 for profile.")
+            return _decode(response.content)
+        finally:
+            response.close()

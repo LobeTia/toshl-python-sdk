@@ -1,0 +1,17 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "toshl-python-sdk"
+version = "0.1.0"
+description = "Unofficial typed Python client for Toshl Finance"
+readme = {text = "Unofficial synchronous Toshl Finance SDK with authenticated profile reads.", content-type = "text/plain"}
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.27,<1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/toshl_sdk"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/toshl_sdk", "pyproject.toml"]
