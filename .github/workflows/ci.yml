@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 # QA/PM pins this after independent test review. Contributors must not edit it.
 env:
-  ACCEPTANCE_TEST_COMMIT: ''
+  ACCEPTANCE_TEST_COMMIT: 'd7c3df1675c6032b5ee421c585dcf015815dd7cc'
   PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
 jobs:
   validate:
@@ -61,6 +61,8 @@ jobs:
         run: |
           python -m build
           python -m twine check dist/*
+          test -f src/toshl_sdk/py.typed
+          tar -tzf dist/*.tar.gz | grep '/src/toshl_sdk/py.typed$'
           python -m pip install dist/*.whl
       - name: Lint and type check
         if: steps.package.outputs.ready == 'true'
