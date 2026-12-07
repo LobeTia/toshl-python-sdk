@@ -44,8 +44,8 @@ jobs:
             impl/*)
               pin="$(tr -d '[:space:]' < .github/acceptance-test-commit)"
               test -n "$pin"
-              if grep -E '^(tests/|\.github/|AGENTS?\.md$)' <<<"$changed"; then
-                fail "impl/ branches may not change tests/, .github/, AGENT.md or AGENTS.md."
+              if grep -E '^(tests/|\.github/|(AGENTS|CLAUDE)\.md$)' <<<"$changed"; then
+                fail "impl/ branches may not change tests/, .github/, AGENTS.md or CLAUDE.md."
               fi
               git diff --exit-code "$pin" "$HEAD_SHA" -- tests \
                 || fail "tests/ must match the approved commit $pin."
@@ -67,6 +67,6 @@ jobs:
               echo "qa/ branch: QA/PM changes, reviewed by the owner before merge."
               ;;
             *)
-              fail "Branch must start with impl/, test/ or qa/ (see AGENT.md)."
+              fail "Branch must start with impl/, test/ or qa/ (see AGENTS.md)."
               ;;
           esac

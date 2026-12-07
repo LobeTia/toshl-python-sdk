@@ -35,8 +35,8 @@ jobs:
         run: |
           set -euo pipefail
           git diff --check
-          test -s AGENT.md
           test -s AGENTS.md
+          test -s CLAUDE.md
       - name: Determine package readiness
         id: package
         run: |
