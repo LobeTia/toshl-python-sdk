@@ -1,12 +1,20 @@
-"""Read-only entries resource with required date bounds."""
+"""Entries resource: reads with required date bounds, and plain-entry writes."""
 
 import builtins
 import datetime
 from collections.abc import Iterator, Sequence
 
+from . import errors
 from ._entry_models import Entry, _parse_entry
+from ._entry_writes import (
+    EntryCreate,
+    EntryCreated,
+    EntryUpdate,
+    _parse_created,
+    _parse_updated,
+)
 from ._pagination import Page
-from ._resources import _put, _query, _ReadResource, _sequence, _text
+from ._resources import _put, _query, _ReadResource, _segment, _sequence, _text
 from ._sync import SyncCheckpoint, SyncRun
 from ._transport import _Transport
 
@@ -259,6 +267,59 @@ class _Entries(_ReadResource[Entry]):
             checkpoint,
             max_pages,
         )
+
+    def create(self, request: EntryCreate) -> EntryCreated:
+        """Create a plain entry; requires ``entries:rw``.
+
+        Sends exactly one POST and never retries or sleeps, whatever the
+        ``RetryPolicy``. The ID comes from the ``Location`` header, which is
+        never followed. A 5xx (``ServerError``) is not proof that nothing was
+        created, and ``WriteOutcomeUnknown`` means the outcome is unknown:
+        re-read before repeating. A 2xx with an unusable response raises
+        ``WriteResponseError``: the entry was created.
+        """
+        if not isinstance(request, EntryCreate):
+            raise TypeError("create requires an EntryCreate.")
+        written = self._transport.write("POST", self._path, request._wire(), None)
+        return _parse_created(
+            written.status, written.headers.get("Location"), written.content
+        )
+
+    def update(self, request: EntryUpdate) -> Entry | None:
+        """Replace an entry with a full PUT; requires ``entries:rw``.
+
+        Build ``request`` with ``EntryUpdate.from_entry`` from a fresh read.
+        Sends exactly one PUT and never retries or sleeps. Returns the updated
+        entry, or None when the response has no body. A 400 can mean the entry
+        changed since it was read. On a 409 (``ConflictError``), re-read the
+        entry, then rebuild the request with ``EntryUpdate.from_entry``. A 5xx
+        (``ServerError``) or ``WriteOutcomeUnknown`` is not proof that nothing
+        was applied: re-read before repeating.
+        """
+        if not isinstance(request, EntryUpdate):
+            raise TypeError("update requires an EntryUpdate.")
+        path = self._path + "/" + _segment(request.id)
+        written = self._transport.write("PUT", path, request._wire(), request.id)
+        return _parse_updated(written.status, request.id, written.content)
+
+    def delete(self, id: str) -> None:
+        """Delete a plain entry; requires ``entries:rw``.
+
+        Reads the entry first, under the ``RetryPolicy``, and raises
+        ``UnsupportedEntryError`` without deleting when it has a repeat or is
+        a transfer. The DELETE itself is sent once and never retried. A change
+        between the read and the DELETE is a known residual race. A 5xx
+        (``ServerError``) or ``WriteOutcomeUnknown`` is not proof that nothing
+        was deleted: re-read before repeating.
+        """
+        entry = self._get(id)
+        if entry.id != id:
+            raise errors.ResponseDecodeError("Entry does not match the request.")
+        if entry.repeat is not None or entry.transaction is not None:
+            raise errors.UnsupportedEntryError(
+                "Repeats and transfers are not supported."
+            ) from None
+        self._transport.write("DELETE", self._path + "/" + _segment(id), None, id)
 
     def _params(
         self,

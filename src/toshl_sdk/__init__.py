@@ -17,6 +17,7 @@ from ._entry_models import (
     EntrySplit,
     EntryTransaction,
 )
+from ._entry_writes import EntryCreate, EntryCreated, EntryUpdate
 from ._models import Account, Category, Currency, Tag
 from ._pagination import Page
 from ._profile import Profile
@@ -32,10 +33,13 @@ __all__ = [
     "Category",
     "Currency",
     "Entry",
+    "EntryCreate",
+    "EntryCreated",
     "EntryImport",
     "EntryRepeat",
     "EntrySplit",
     "EntryTransaction",
+    "EntryUpdate",
     "Page",
     "Profile",
     "RateLimit",
