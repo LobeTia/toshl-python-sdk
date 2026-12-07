@@ -1,5 +1,7 @@
 """Safe SDK failures; structured HTTP details require explicit inspection."""
 
+from typing import Literal
+
 
 class ToshlError(Exception):
     """Base class for Toshl SDK failures."""
@@ -35,6 +37,30 @@ class TimeoutError(_TransportFailure):
 
 class ResponseDecodeError(ToshlError):
     """A successful response did not contain a valid profile."""
+
+
+_PAGINATION_MESSAGES = {
+    "malformed": "Toshl pagination stopped: malformed Link header or target.",
+    "unsafe": "Toshl pagination stopped: unsafe next link target.",
+    "repeated": "Toshl pagination stopped: next link repeats a requested page.",
+    "limit": "Toshl pagination stopped: page limit reached with a next link.",
+}
+
+
+class PaginationError(ResponseDecodeError):
+    """Pagination stopped before following a next link; no request was sent.
+
+    ``reason`` is ``"malformed"``, ``"unsafe"``, ``"repeated"`` or ``"limit"``.
+    The message is fixed text and never contains link, header or item data.
+    """
+
+    def __init__(
+        self, reason: Literal["malformed", "unsafe", "repeated", "limit"]
+    ) -> None:
+        if reason not in _PAGINATION_MESSAGES:
+            raise ValueError("Unknown pagination failure reason.")
+        self.reason = reason
+        super().__init__(_PAGINATION_MESSAGES[reason])
 
 
 class HTTPError(ToshlError):

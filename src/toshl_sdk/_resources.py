@@ -1,12 +1,13 @@
-"""Single-page read resources and local query validation."""
+"""Read resources, local query validation and lazy pagination."""
 
-from collections.abc import Sequence
+import builtins
+from collections.abc import Iterator, Sequence
 from typing import Generic, TypeVar, cast
 from urllib.parse import quote
 
 from ._models import Account, Category, Tag, _parse_model, _ResourceModel
+from ._pagination import Page, _check_max_pages, _Paginator
 from ._transport import _Transport
-from .errors import ResponseDecodeError
 
 _Model = TypeVar("_Model", bound=_ResourceModel)
 
@@ -80,13 +81,29 @@ class _ReadResource(Generic[_Model]):
         if not id.strip() or id in (".", ".."):
             raise ValueError("Invalid resource ID.")
         data = self._transport.get(self._path + "/" + quote(id, safe=""))
+        return self._parse(data)
+
+    def _parse(self, data: object) -> _Model:
         return cast(_Model, _parse_model(data, self._model))
 
+    def _pages(self, params: dict[str, str]) -> _Paginator[_Model]:
+        return _Paginator(self._transport, self._path, params, self._parse)
+
     def _list(self, params: dict[str, str]) -> list[_Model]:
-        data = self._transport.get(self._path, params)
-        if not isinstance(data, list):
-            raise ResponseDecodeError("Expected resource array.")
-        return [cast(_Model, _parse_model(item, self._model)) for item in data]
+        return self._pages(params).page().items
+
+    def _list_page(self, params: dict[str, str]) -> Page[_Model]:
+        return self._pages(params).page()
+
+    def _iter_pages(
+        self, params: dict[str, str], max_pages: int
+    ) -> Iterator[Page[_Model]]:
+        _check_max_pages(max_pages)
+        return self._pages(params).pages(max_pages)
+
+    def _iter_all(self, params: dict[str, str], max_pages: int) -> Iterator[_Model]:
+        _check_max_pages(max_pages)
+        return self._pages(params).items(max_pages)
 
 
 class _Accounts(_ReadResource[Account]):
@@ -106,13 +123,104 @@ class _Accounts(_ReadResource[Account]):
         include_deleted: bool | None = None,
         ids: Sequence[str] | None = None,
         status: str | None = None,
-    ) -> list[Account]:
+    ) -> builtins.list[Account]:
         """Read one page; requires ``accounts:r``. Does not follow Link headers."""
+        return self._list(
+            self._params(
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                ids=ids,
+                status=status,
+            )
+        )
+
+    def list_page(
+        self,
+        *,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        ids: Sequence[str] | None = None,
+        status: str | None = None,
+    ) -> Page[Account]:
+        """Read one page with metadata; requires ``accounts:r``. Never follows links."""
+        return self._list_page(
+            self._params(
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                ids=ids,
+                status=status,
+            )
+        )
+
+    def iter_pages(
+        self,
+        *,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        ids: Sequence[str] | None = None,
+        status: str | None = None,
+        max_pages: int = 10_000,
+    ) -> Iterator[Page[Account]]:
+        """Lazily follow safe next links from ``page``; requires ``accounts:r``."""
+        return self._iter_pages(
+            self._params(
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                ids=ids,
+                status=status,
+            ),
+            max_pages,
+        )
+
+    def iter_all(
+        self,
+        *,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        ids: Sequence[str] | None = None,
+        status: str | None = None,
+        max_pages: int = 10_000,
+    ) -> Iterator[Account]:
+        """Lazily yield every item of ``iter_pages`` in server order."""
+        return self._iter_all(
+            self._params(
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                ids=ids,
+                status=status,
+            ),
+            max_pages,
+        )
+
+    def _params(
+        self,
+        *,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        ids: Sequence[str] | None = None,
+        status: str | None = None,
+    ) -> dict[str, str]:
         params = _query(page, per_page, since, include_deleted, ids)
         _put(
             params, "status", _text(status, choices=("active", "inactive", "archived"))
         )
-        return self._list(params)
+        return params
 
 
 class _Categories(_ReadResource[Category]):
@@ -133,12 +241,111 @@ class _Categories(_ReadResource[Category]):
         ids: Sequence[str] | None = None,
         type: str | None = None,
         search: str | None = None,
-    ) -> list[Category]:
+    ) -> builtins.list[Category]:
         """Read one page; requires ``categories:r``. Does not follow Link headers."""
+        return self._list(
+            self._params(
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                ids=ids,
+                type=type,
+                search=search,
+            )
+        )
+
+    def list_page(
+        self,
+        *,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        ids: Sequence[str] | None = None,
+        type: str | None = None,
+        search: str | None = None,
+    ) -> Page[Category]:
+        """Read one page with metadata; requires ``categories:r``. Never follows links."""
+        return self._list_page(
+            self._params(
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                ids=ids,
+                type=type,
+                search=search,
+            )
+        )
+
+    def iter_pages(
+        self,
+        *,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        ids: Sequence[str] | None = None,
+        type: str | None = None,
+        search: str | None = None,
+        max_pages: int = 10_000,
+    ) -> Iterator[Page[Category]]:
+        """Lazily follow safe next links from ``page``; requires ``categories:r``."""
+        return self._iter_pages(
+            self._params(
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                ids=ids,
+                type=type,
+                search=search,
+            ),
+            max_pages,
+        )
+
+    def iter_all(
+        self,
+        *,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        ids: Sequence[str] | None = None,
+        type: str | None = None,
+        search: str | None = None,
+        max_pages: int = 10_000,
+    ) -> Iterator[Category]:
+        """Lazily yield every item of ``iter_pages`` in server order."""
+        return self._iter_all(
+            self._params(
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                ids=ids,
+                type=type,
+                search=search,
+            ),
+            max_pages,
+        )
+
+    def _params(
+        self,
+        *,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        ids: Sequence[str] | None = None,
+        type: str | None = None,
+        search: str | None = None,
+    ) -> dict[str, str]:
         params = _query(page, per_page, since, include_deleted, ids)
         _put(params, "type", _text(type, choices=("expense", "income")))
         _put(params, "search", _text(search))
-        return self._list(params)
+        return params
 
 
 class _Tags(_ReadResource[Tag]):
@@ -163,11 +370,142 @@ class _Tags(_ReadResource[Tag]):
         used_with_tags: Sequence[str] | None = None,
         used_with_tags_min: int | None = None,
         used_with_categories: Sequence[str] | None = None,
-    ) -> list[Tag]:
+    ) -> builtins.list[Tag]:
         """Read one page; requires ``tags:r``. Empty categories selects unlinked tags.
 
         Sequences preserve order and duplicates; no Link headers are followed.
         """
+        return self._list(
+            self._params(
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                ids=ids,
+                type=type,
+                search=search,
+                categories=categories,
+                used_with_tags=used_with_tags,
+                used_with_tags_min=used_with_tags_min,
+                used_with_categories=used_with_categories,
+            )
+        )
+
+    def list_page(
+        self,
+        *,
+        page: int = 0,
+        per_page: int = 50,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        ids: Sequence[str] | None = None,
+        type: str | None = None,
+        search: str | None = None,
+        categories: Sequence[str] | None = None,
+        used_with_tags: Sequence[str] | None = None,
+        used_with_tags_min: int | None = None,
+        used_with_categories: Sequence[str] | None = None,
+    ) -> Page[Tag]:
+        """Read one page with metadata; requires ``tags:r``. Never follows links."""
+        return self._list_page(
+            self._params(
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                ids=ids,
+                type=type,
+                search=search,
+                categories=categories,
+                used_with_tags=used_with_tags,
+                used_with_tags_min=used_with_tags_min,
+                used_with_categories=used_with_categories,
+            )
+        )
+
+    def iter_pages(
+        self,
+        *,
+        page: int = 0,
+        per_page: int = 50,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        ids: Sequence[str] | None = None,
+        type: str | None = None,
+        search: str | None = None,
+        categories: Sequence[str] | None = None,
+        used_with_tags: Sequence[str] | None = None,
+        used_with_tags_min: int | None = None,
+        used_with_categories: Sequence[str] | None = None,
+        max_pages: int = 10_000,
+    ) -> Iterator[Page[Tag]]:
+        """Lazily follow safe next links from ``page``; requires ``tags:r``."""
+        return self._iter_pages(
+            self._params(
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                ids=ids,
+                type=type,
+                search=search,
+                categories=categories,
+                used_with_tags=used_with_tags,
+                used_with_tags_min=used_with_tags_min,
+                used_with_categories=used_with_categories,
+            ),
+            max_pages,
+        )
+
+    def iter_all(
+        self,
+        *,
+        page: int = 0,
+        per_page: int = 50,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        ids: Sequence[str] | None = None,
+        type: str | None = None,
+        search: str | None = None,
+        categories: Sequence[str] | None = None,
+        used_with_tags: Sequence[str] | None = None,
+        used_with_tags_min: int | None = None,
+        used_with_categories: Sequence[str] | None = None,
+        max_pages: int = 10_000,
+    ) -> Iterator[Tag]:
+        """Lazily yield every item of ``iter_pages`` in server order."""
+        return self._iter_all(
+            self._params(
+                page=page,
+                per_page=per_page,
+                since=since,
+                include_deleted=include_deleted,
+                ids=ids,
+                type=type,
+                search=search,
+                categories=categories,
+                used_with_tags=used_with_tags,
+                used_with_tags_min=used_with_tags_min,
+                used_with_categories=used_with_categories,
+            ),
+            max_pages,
+        )
+
+    def _params(
+        self,
+        *,
+        page: int = 0,
+        per_page: int = 50,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        ids: Sequence[str] | None = None,
+        type: str | None = None,
+        search: str | None = None,
+        categories: Sequence[str] | None = None,
+        used_with_tags: Sequence[str] | None = None,
+        used_with_tags_min: int | None = None,
+        used_with_categories: Sequence[str] | None = None,
+    ) -> dict[str, str]:
         params = _query(page, per_page, since, include_deleted, ids)
         _put(params, "type", _text(type, choices=("expense", "income")))
         _put(params, "search", _text(search))
@@ -178,4 +516,4 @@ class _Tags(_ReadResource[Tag]):
             params["used_with_tags_min"] = _integer(used_with_tags_min, 1)
             if not used_with_tags:
                 raise ValueError("Tag minimum requires a nonempty tag sequence.")
-        return self._list(params)
+        return params
