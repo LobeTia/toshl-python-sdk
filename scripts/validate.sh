@@ -1,64 +1,87 @@
 #!/usr/bin/env bash
 # Single validation entry point for CI and every agent role.
-#   scripts/validate.sh [--python PATH] [--tests DIR] [--httpx VERSION]
+#   scripts/validate.sh [--python PATH] [--tests DIR] [--httpx VERSION] [--verbose]
 # Builds the wheel and sdist, installs the wheel into a fresh venv with the
 # pinned tools, lints and type-checks for Python 3.11, runs the acceptance
 # tests from a copy outside the checkout with sockets disabled, and runs any
 # examples/*.py offline.
+#
+# Silent on success: no output, exit 0. On failure it prints only the failing
+# step and its output (test failures are capped), then exits non-zero.
+# --verbose prints everything.
 set -euo pipefail
 
 python=python3
 tests=""
 httpx_version=""
+verbose=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --python) python="$2"; shift 2 ;;
     --tests) tests="$2"; shift 2 ;;
     --httpx) httpx_version="$2"; shift 2 ;;
+    --verbose) verbose=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tests="$(cd "${tests:-$repo/tests}" && pwd)"
-work="$(mktemp -d)"
+work="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$work"' EXIT
 
-step() { printf '\n== %s\n' "$1"; }
+log="$work/step.log"
+current="setup"
+step() { current="$1"; [[ $verbose -eq 1 ]] && printf '\n== %s\n' "$1"; return 0; }
+# Run a command; keep its output unless it fails or --verbose is set.
+run() {
+  if [[ $verbose -eq 1 ]]; then "$@"; return; fi
+  if ! "$@" >"$log" 2>&1; then
+    printf 'validate: FAILED at step "%s"\n' "$current" >&2
+    if [[ "$current" == "acceptance tests" ]]; then
+      grep -E '^(FAILED|ERROR) ' "$log" | head -n 40 >&2 || true
+      total=$(grep -cE '^(FAILED|ERROR) ' "$log" || true)
+      [[ "$total" -gt 40 ]] && printf '... %s failing tests in total\n' "$total" >&2
+      tail -n 1 "$log" >&2
+    else
+      tail -n 60 "$log" >&2
+    fi
+    exit 1
+  fi
+}
 
 step "environment"
-"$python" -m venv "$work/venv"
+run "$python" -m venv "$work/venv"
 venv="$work/venv/bin"
-"$venv/python" -m pip install -q --disable-pip-version-check -r "$repo/.github/ci-requirements.txt"
-"$venv/python" --version
+run "$venv/python" -m pip install -q --disable-pip-version-check -r "$repo/.github/ci-requirements.txt"
 
 step "build"
-(cd "$repo" && "$venv/python" -m build -q --outdir "$work/dist" >/dev/null)
-"$venv/python" -m twine check "$work"/dist/*
-tar -tzf "$work"/dist/*.tar.gz | grep -q '/src/toshl_sdk/py.typed$'
-"$venv/python" -m pip install -q --disable-pip-version-check "$work"/dist/*.whl
+run "$venv/python" -m build -q --outdir "$work/dist" "$repo"
+run "$venv/python" -m twine check "$work"/dist/*
+run bash -c 'tar -tzf "$1" | grep -q "/src/toshl_sdk/py.typed$"' _ "$work"/dist/*.tar.gz
+run "$venv/python" -m pip install -q --disable-pip-version-check "$work"/dist/*.whl
 if [[ -n "$httpx_version" ]]; then
-  "$venv/python" -m pip install -q --disable-pip-version-check "httpx==$httpx_version"
+  run "$venv/python" -m pip install -q --disable-pip-version-check "httpx==$httpx_version"
 fi
-"$venv/python" -c 'import httpx, toshl_sdk; print("httpx", httpx.__version__)'
+run "$venv/python" -c 'import httpx, toshl_sdk'
 
 step "lint and types (target Python 3.11)"
-(cd "$repo" && "$venv/ruff" check --isolated --target-version py311 src)
-(cd "$repo" && "$venv/ruff" format --check --isolated --target-version py311 src)
-(cd "$repo" && "$venv/mypy" --strict --python-version 3.11 src/toshl_sdk)
+cd "$repo"
+run "$venv/ruff" check --isolated --target-version py311 src
+run "$venv/ruff" format --check --isolated --target-version py311 src
+run "$venv/mypy" --strict --python-version 3.11 src/toshl_sdk
 
 step "acceptance tests"
 cp -R "$tests" "$work/tests"
-(cd "$work" && PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 "$venv/python" -m pytest -q --tb=short \
-  -p pytest_socket -c /dev/null --confcutdir="$work/tests" --disable-socket "$work/tests")
+cd "$work"
+run env PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 "$venv/python" -m pytest -q --tb=short -rfE \
+  -p pytest_socket -c /dev/null --rootdir="$work" --confcutdir="$work/tests" --disable-socket "$work/tests"
 
 shopt -s nullglob
 examples=("$repo"/examples/*.py)
 if [[ ${#examples[@]} -gt 0 ]]; then
-  step "examples (offline, stdlib and toshl_sdk imports only)"
-  for example in "${examples[@]}"; do
-    "$venv/python" -I - "$example" <<'PY'
-import ast, sys
+  step "examples"
+  import_check='import ast, sys
 path = sys.argv[1]
 tree = ast.parse(open(path, encoding="utf-8").read(), path)
 allowed = set(sys.stdlib_module_names) | {"toshl_sdk", "__future__"}
@@ -71,10 +94,10 @@ for node in ast.walk(tree):
     for name in names:
         if name.split(".")[0] not in allowed:
             sys.exit(f"{path}: imports {name}, outside stdlib and toshl_sdk")
-PY
-    (cd "$work" && "$venv/python" -I "$example" >/dev/null)
-    echo "ok $(basename "$example")"
+'
+  for example in "${examples[@]}"; do
+    run "$venv/python" -I -c "$import_check" "$example"
+    run "$venv/python" -I "$example"
   done
 fi
 
-step "done"
