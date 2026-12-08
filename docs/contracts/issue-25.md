@@ -68,6 +68,7 @@ The docs say only "Some related data is updated asynchronously". What happens to
 ## Decided gaps
 
 - UnsupportedResourceError is raised without chaining (`__cause__` None, context suppressed), as #8's errors.
+- UnsupportedResourceError is neither an HTTPError nor a ResponseDecodeError: it represents a local eligibility refusal, not an HTTP or parsing failure.
 - Unsupported read types: update and delete refuse (UnsupportedResourceError, nothing sent) any category whose read `type` is not exactly `expense` or `income`, including missing, null, non-string and `system`. A requested type change does not lift the refusal. The same rule applies to tags.
 - Tag delete proceeds only when the read `meta_tag` is false, 0, null or absent; any other value (true, 1, strings, lists) is refused.
 - Delete refuses a pre-read with `deleted` true or legacy 1 (UnsupportedResourceError, no DELETE).
