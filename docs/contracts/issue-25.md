@@ -24,7 +24,7 @@ All six are exported at the package root, frozen, with private reprs, and valida
 - Validation: `name` a nonblank str of at most 255 characters; `type` exactly `expense` or `income`; `category` a nonblank str; `custom` per #8.
 - `from_category` and `from_tag` raise the new `errors.UnsupportedResourceError(ToshlError)`, sending nothing, when the record:
   - has `deleted` true or lacks a nonblank `modified`;
-  - has a read `type` other than `expense` or `income` that is not changed;
+  - has a read `type` other than `expense` or `income`, even when a type change is requested;
   - lacks `name` after the changes;
   - is a tag with `meta_tag` true;
   - has an extra key outside `name_override`, `extra`, `counts`, plus `count` and `meta_tag` for tags.
@@ -41,7 +41,7 @@ All six are exported at the package root, frozen, with private reprs, and valida
 - Any 2xx is success. Docs: create 201 with Location, update 200 with the body, delete 204.
 - Location rules are those of #8 with prefixes `https://api.toshl.com/categories/` and `/categories/`, or `.../tags/` and `/tags/`. A Location that names the other resource is unusable.
 - Bodies parse as #3 models.
-- `WriteResponseError` and `WriteOutcomeUnknown` are reused. Their `entry_id` carries the category or tag ID under the #8 rules.
+- `WriteResponseError` and `WriteOutcomeUnknown` are reused. Their `resource_id` carries the category or tag ID under the #8 rules; `entry_id` is None for these resources.
 
 ## Delete and linked effects
 
@@ -49,7 +49,7 @@ The docs say only "Some related data is updated asynchronously". What happens to
 
 - `confirm_linked_effects` must be exactly `True`. Omitted raises TypeError; any other value raises ValueError. No request is sent.
 - The docstring states that linked effects are undocumented and applied server-side, maybe asynchronously.
-- Delete then pre-reads under RetryPolicy (#3 get). It raises `UnsupportedResourceError`, sending no DELETE, for a category whose `type` is not `expense` or `income`, or for a tag with `meta_tag` true. A pre-read whose `id` differs raises ResponseDecodeError.
+- Delete then pre-reads under RetryPolicy (#3 get). It raises `UnsupportedResourceError`, sending no DELETE, for a category or tag whose `type` is not `expense` or `income`, a deleted record, or a tag whose `meta_tag` is anything other than false, 0, null or absent. A pre-read whose `id` differs raises ResponseDecodeError.
 
 ## Errors, retries, privacy
 
