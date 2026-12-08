@@ -99,5 +99,7 @@ The docs say only "Some related data is updated asynchronously". What happens to
 - Whether changing a category `type` is accepted.
 - TypeError versus ValueError where not named; error precedence; JSON key order.
 - How delete treats a pre-read tombstone or a non-empty 2xx body.
+- Any inheritance relationship between UnsupportedResourceError and UnsupportedEntryError beyond the required ToshlError base.
+- Whether unknown extra keys on a delete pre-read cause additional refusals.
 
 Verified primary references: [category fields](https://developer.toshl.com/docs/categories/), [create category](https://developer.toshl.com/docs/categories/create/), [update category](https://developer.toshl.com/docs/categories/update/), [delete category](https://developer.toshl.com/docs/categories/delete/), [tag fields](https://developer.toshl.com/docs/tags/), [create tag](https://developer.toshl.com/docs/tags/create/), [update tag](https://developer.toshl.com/docs/tags/update/), [delete tag](https://developer.toshl.com/docs/tags/delete/), [API overview](https://developer.toshl.com/docs/), [errors](https://developer.toshl.com/docs/errors/).
