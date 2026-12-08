@@ -73,11 +73,15 @@ The docs say only "Some related data is updated asynchronously". What happens to
 - Delete refuses a pre-read with `deleted` true or legacy 1 (UnsupportedResourceError, no DELETE).
 - A pre-read that fails (transport error after the read retries, non-200, bad body) raises the M1a read error and sends no DELETE; it is never WriteOutcomeUnknown.
 - `from_category` given a non-Category and `from_tag` given a non-Tag raise TypeError.
-- An invalid ID raises ValueError, following the #3 segment rules.
+- An invalid string ID raises ValueError; a non-string ID raises TypeError, following the #3 segment rules.
 - A read tag `category` of `""` is sent back as `""` (#8: values read are sent verbatim; only None is omitted).
 - An empty `Location` header counts as present and unusable (WriteResponseError).
 - An update 2xx body with the request's id but invalid fields raises WriteResponseError.
 - Writes never sleep by any means: neither the policy's sleep nor `time.sleep`.
+- Update applies the same `meta_tag` allowlist as delete: false, 0, null or absent; any other value is refused.
+- A read `name` of `""` or whitespace is preserved verbatim under #8. Missing or null means "lacks name" unless a requested replacement supplies it.
+- Read response parsing precedes write eligibility checks. A malformed known field (such as a non-string `type`) raises ResponseDecodeError under #3; UnsupportedResourceError applies to an otherwise parsed record or a directly constructed read model.
+- Acceptance tests may temporarily instrument `time.sleep` to detect forbidden waits; this does not permit replacing SDK behavior or adding implementation stubs.
 
 - WriteResponseError and WriteOutcomeUnknown gain a `resource_id: str | None` attribute: the ID of the written record for every resource (None when unverified, as in #8). For entries it equals `entry_id`, which stays for compatibility. Category and tag errors set `resource_id`; their `entry_id` is None.
 
