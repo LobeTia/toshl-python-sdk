@@ -734,15 +734,12 @@ def test_tag_create_full_body_is_exact():
     }
 
 
-SET_OPTIONAL = [
-    ("categories", "custom", {"k": "v"}, "extra", {"k": "v"}),
-    ("categories", "custom", {}, "extra", {}),
-    ("tags", "custom", {"k": "v"}, "extra", {"k": "v"}),
-    ("tags", "custom", {}, "extra", {}),
-    ("tags", "category", "cat-1", "category", "cat-1"),
-    ("tags", "category", "c/1?#", "category", "c/1?#"),
-    ("tags", "category", " cat é ", "category", " cat é "),
-]
+@pytest.mark.parametrize("res", RESOURCES)
+def test_create_empty_custom_is_sent_as_empty_extra(res):
+    assert created_body(res, create_model(res, custom={})) == {
+        **CREATE_BODY,
+        "extra": {},
+    }
 
 
 @pytest.mark.parametrize(
@@ -859,9 +856,9 @@ INVALID_CREATE = [
 )
 def test_create_validation_failure_sends_nothing(res, field, value):
     wire = Wire([])
-    with make(wire) as client:
+    with make(wire):
         with pytest.raises((TypeError, ValueError)):
-            resource(client, res).create(create_model(res, **{field: value}))
+            create_model(res, **{field: value})
     assert wire.requests == []
 
 
@@ -889,9 +886,9 @@ INVALID_CUSTOM = [
 @pytest.mark.parametrize("custom", INVALID_CUSTOM, ids=range(len(INVALID_CUSTOM)))
 def test_create_custom_outside_the_tree_raises_type_error(res, custom):
     wire = Wire([])
-    with make(wire) as client:
+    with make(wire):
         with pytest.raises(TypeError):
-            resource(client, res).create(create_model(res, custom=custom))
+            create_model(res, custom=custom)
     assert wire.requests == []
 
 
@@ -924,9 +921,9 @@ NON_FINITE_CUSTOM = [
 )
 def test_create_custom_cycles_and_non_finite_raise_value_error(res, custom):
     wire = Wire([])
-    with make(wire) as client:
+    with make(wire):
         with pytest.raises(ValueError):
-            resource(client, res).create(create_model(res, custom=custom()))
+            create_model(res, custom=custom())
     assert wire.requests == []
 
 
@@ -984,9 +981,11 @@ def valid_locations(res):
 
 
 VALID_LOCATIONS = [
-    (res, location, expected)
-    for res in RESOURCES
-    for location, expected in valid_locations(res)
+    ("categories", location, expected)
+    for location, expected in valid_locations("categories")
+] + [
+    ("tags", "https://api.toshl.com/tags/42", "42"),
+    ("tags", "/tags/a%2Fb", "a/b"),
 ]
 
 
@@ -1503,11 +1502,9 @@ INVALID_CHANGES = [
 )
 def test_update_invalid_change_raises_without_request(res, name, value):
     wire = Wire([])
-    with make(wire) as client:
+    with make(wire):
         with pytest.raises((TypeError, ValueError)):
-            resource(client, res).update(
-                build_update(res, base_model(res), **{name: value})
-            )
+            build_update(res, base_model(res), **{name: value})
     assert wire.requests == []
 
 
@@ -1966,6 +1963,7 @@ def test_write_http_errors_are_never_retried(res, op, status, exception):
     with make(wire, sleeps, max_retries=5) as client:
         with pytest.raises(exception) as caught:
             run_write(client, res, op)
+        assert wire.streams and all(stream.closed for stream in wire.streams)
         assert client.rate_limit == sdk.RateLimit(limit=100, remaining=7)
     error = caught.value
     assert type(error) is exception
@@ -2444,8 +2442,8 @@ def test_write_success_closes_every_stream_and_updates_rate_limit(res, op):
     wire = Wire(write_steps(res, op, reply(b"", 204, headers)))
     with make(wire) as client:
         run_write(client, res, op)
+        assert wire.streams and all(stream.closed for stream in wire.streams)
         assert client.rate_limit == sdk.RateLimit(limit=50, remaining=49)
-    assert all(stream.closed for stream in wire.streams)
     assert len(write_requests(op, wire)) == 1
 
 

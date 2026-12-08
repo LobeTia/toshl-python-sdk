@@ -1,6 +1,6 @@
 # Issue #25 acceptance handoff
 
-Branch: `qa/25-category-tag-writes`. Contract baseline: `fb84ac2`
+Branch: `qa/25-category-tag-writes`. Contract baseline: `17ddc48`
 ([issue-25.md](../docs/contracts/issue-25.md)), with M1a and issues #2–#8.
 The user authorized Codex in place of Claude for separate test-author,
 reviewer and implementation roles. This revision is test-author work only;
@@ -9,7 +9,7 @@ tests, SDK code, configuration and contracts are unchanged by this author.
 
 ## Scope and depth
 
-595 collected cases in 111 test functions, within the 600/150 budget.
+590 collected cases in 112 test functions, within the 600/150 budget.
 The original 1,427-case suite at `6d75bd6` has been reconciled with the
 Decided gaps. Category create is the representative method for full HTTP
 status, transport exception, Retry-After, hostile Location, JSON body,
@@ -34,7 +34,7 @@ All names below are in `test_category_tag_writes_acceptance.py`.
 | --- | --- |
 | Six root exports, error inheritance, frozen models and results | `test_new_names_are_exported`, `test_*_exposes_and_freezes_fields`, `test_update_model_is_frozen`, `test_created_result_is_frozen` |
 | Exact constructor/factory signatures, forbidden fields, no direct update construction, wrong models | `test_create_model_signature_is_keyword_only`, `test_from_signature`, `test_*_has_no_such_field`, `test_from_takes_no_other_change`, `test_update_model_cannot_be_constructed_directly`, `test_write_methods_reject_wrong_request_types_without_request`, `test_from_rejects_wrong_source_type` |
-| Create bodies, omissions, empty custom, exact Decimal, UTF-8, auth and timeouts | `test_create_minimal_body_is_exact`, `test_category_create_full_body_is_exact`, `test_tag_create_full_body_is_exact`, `test_create_omits_unset_optional_fields`, `test_create_custom_tree_is_written_verbatim`, `test_create_body_is_utf8_json_with_headers`, `test_create_respects_explicit_timeout` |
+| Create bodies, omissions, empty custom, exact Decimal, UTF-8, auth and timeouts | `test_create_minimal_body_is_exact`, `test_category_create_full_body_is_exact`, `test_tag_create_full_body_is_exact`, `test_create_omits_unset_optional_fields`, `test_create_empty_custom_is_sent_as_empty_extra`, `test_create_custom_tree_is_written_verbatim`, `test_create_body_is_utf8_json_with_headers`, `test_create_respects_explicit_timeout` |
 | Name/type/category validation and custom tree rejection before sending, copies and fixed messages | `test_create_validation_failure_sends_nothing`, `test_create_accepts_boundary_values`, `test_create_custom_outside_the_tree_raises_type_error`, `test_create_custom_cycles_and_non_finite_raise_value_error`, `test_create_deep_copies_custom`, `test_validation_messages_are_fixed_text` |
 | Full update, raw fields, read-only exclusion, null omission, copies and verbatim fields | `test_update_sends_every_writable_field_read`, `test_update_of_a_constructed_model`, `test_update_round_trips_raw_values`, `test_update_never_sends_read_only_fields`, `test_update_omits_fields_read_as_null`, `test_update_omits_fields_missing_from_the_read`, `test_update_copies_read_values_verbatim`, `test_update_sends_modified_verbatim`, `test_update_deep_copies_read_values` |
 | Changes, missing-name replacement, tag category clearing, invalid changes | `test_update_change_replaces_only_that_field`, `test_update_several_changes`, `test_tag_update_none_clears_category`, `test_tag_update_change_supplies_missing_category`, `test_update_change_supplies_missing_name`, `test_update_none_on_name_or_type_raises_value_error`, `test_update_invalid_change_raises_without_request` |
@@ -65,12 +65,37 @@ not tested. Non-empty successful delete bodies and tombstones remain unspecified
 The relationship of UnsupportedResourceError to UnsupportedEntryError and
 delete handling of unknown extra fields are also unpromised and not asserted.
 
+## Independent review dispositions
+
+QA/PM accepted the review findings and requested this revision atop `17ddc48`.
+
+- Invalid create fields, custom trees, cycles/non-finite values and update
+  changes now assert failure in the constructor/factory itself, without a
+  resource send call inside `pytest.raises`; no-request assertions remain.
+- Empty `custom={}` now has an exact-wire test for both resources requiring
+  `extra: {}`. The unused `SET_OPTIONAL` table was removed.
+- Valid Location depth remains on category create; tags retain absolute
+  prefix and relative percent-decoding smoke cases (11 total instead of 18).
+- The existing assertion that UnsupportedResourceError is neither HTTPError
+  nor ResponseDecodeError remains, now explicitly frozen in `17ddc48`.
+- Success closure checks for all six write methods and representative HTTP
+  error closure checks now run immediately after the operation, while the
+  client context is still open. They also require at least one response stream.
+
+No new contract gap was found.
+
 ## Observed validation
 
-- Collection: `.venv/bin/python -m pytest --collect-only -q tests/test_category_tag_writes_acceptance.py`: **595 collected**.
-- Direct red smoke: `.venv/bin/python -m pytest -q --tb=short tests/test_category_tag_writes_acceptance.py -x`: **1 failed**, `AttributeError: module 'toshl_sdk' has no attribute 'CategoryCreate'`.
+- Collection: `.venv/bin/python -m pytest --collect-only -q tests/test_category_tag_writes_acceptance.py`: **590 collected**.
+- Prior direct red smoke at `71ba821`: `.venv/bin/python -m pytest -q --tb=short tests/test_category_tag_writes_acceptance.py -x`: **1 failed**, `AttributeError: module 'toshl_sdk' has no attribute 'CategoryCreate'`.
 - Test formatting and lint: `.venv/bin/ruff format --isolated tests/test_category_tag_writes_acceptance.py` and `.venv/bin/ruff check --isolated --select E4,E7,E9,F tests/test_category_tag_writes_acceptance.py` passed.
-- Full installed-wheel validation on 2026-12-08: `scripts/validate.sh --python .venv/bin/python` (Python 3.12.16) failed at the acceptance step: **595 failed, 13178 passed in 42.69s**. Build, package checks, source lint and types completed before this failure. Coverage and examples were not reached.
+- Prior full installed-wheel validation of tests at `71ba821` on 2026-12-08: `scripts/validate.sh --python .venv/bin/python` (Python 3.12.16) failed at the acceptance step: **595 failed, 13178 passed in 42.69s**. Build, package checks, source lint and types completed before this failure. Coverage and examples were not reached.
+
+Current revision red run: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -q --tb=no -p pytest_socket --disable-socket tests/test_category_tag_writes_acceptance.py`
+reported **590 failed in 0.62s** against the installed SDK on Python 3.12.16.
+No SDK files changed, so the historical full suite was not repeated for this
+review revision. The prior 13,178-pass evidence applies to `71ba821`, not a
+new full-suite run. Ruff checks above were repeated successfully.
 
 The red result demonstrates the missing API, not correctness against a working
 implementation. Independent review and post-implementation validation remain
