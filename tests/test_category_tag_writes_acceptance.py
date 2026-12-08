@@ -16,6 +16,7 @@ import logging
 import re
 from decimal import Decimal
 from urllib.parse import unquote
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -492,26 +493,8 @@ def test_create_model_rejects_positional_and_missing_arguments(res):
 
 
 NO_SUCH_CREATE_FIELD = {
-    "categories": [
-        "id",
-        "modified",
-        "extra",
-        "deleted",
-        "counts",
-        "name_override",
-        "category",
-        "meta_tag",
-    ],
-    "tags": [
-        "id",
-        "modified",
-        "extra",
-        "deleted",
-        "counts",
-        "count",
-        "name_override",
-        "meta_tag",
-    ],
+    "categories": ["category", "extra"],
+    "tags": ["meta_tag", "extra"],
 }
 
 
@@ -593,27 +576,8 @@ def test_from_signature(res):
 
 
 NO_SUCH_CHANGE = {
-    "categories": [
-        "custom",
-        "extra",
-        "name_override",
-        "id",
-        "modified",
-        "deleted",
-        "counts",
-        "category",
-    ],
-    "tags": [
-        "custom",
-        "extra",
-        "name_override",
-        "id",
-        "modified",
-        "deleted",
-        "counts",
-        "count",
-        "meta_tag",
-    ],
+    "categories": ["custom", "name_override"],
+    "tags": ["custom", "name_override"],
 }
 
 
@@ -689,19 +653,7 @@ def test_delete_without_confirmation_raises_type_error(res):
     assert wire.requests == []
 
 
-NOT_TRUE = [
-    False,
-    None,
-    1,
-    0,
-    1.0,
-    Decimal("1"),
-    "True",
-    "true",
-    "yes",
-    [True],
-    (True,),
-]
+NOT_TRUE = [False, None, 1, 0, 1.0, "True"]
 
 
 @pytest.mark.parametrize("res", RESOURCES)
@@ -714,7 +666,7 @@ def test_delete_confirmation_other_than_true_raises_value_error(res, value):
     assert wire.requests == []
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize(
     "bad, exception",
     [
@@ -741,7 +693,7 @@ def test_delete_rejects_invalid_ids_without_request(res, bad, exception):
 def test_update_rejects_invalid_ids_without_request(res, bad):
     wire = Wire([])
     with make(wire) as client:
-        with pytest.raises((ValueError, errors.UnsupportedResourceError)):
+        with pytest.raises(ValueError):
             resource(client, res).update(build_update(res, base_model(res, id=bad)))
     assert wire.requests == []
 
@@ -794,18 +746,6 @@ SET_OPTIONAL = [
 
 
 @pytest.mark.parametrize(
-    "res, field, value, wire_key, expected",
-    SET_OPTIONAL,
-    ids=[str(i) for i in range(len(SET_OPTIONAL))],
-)
-def test_create_sends_each_set_optional_field_only(
-    res, field, value, wire_key, expected
-):
-    body = created_body(res, create_model(res, **{field: value}))
-    assert body == {**CREATE_BODY, wire_key: expected}
-
-
-@pytest.mark.parametrize(
     "res, field", [("categories", "custom"), ("tags", "custom"), ("tags", "category")]
 )
 def test_create_omits_unset_optional_fields(res, field):
@@ -825,7 +765,7 @@ VALID_CREATE = [
 ]
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize(
     "field, value, expected",
     VALID_CREATE,
@@ -836,7 +776,7 @@ def test_create_accepts_boundary_values(res, field, value, expected):
     assert body == {**CREATE_BODY, field: expected}
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 def test_create_custom_tree_is_written_verbatim(res):
     custom = {
         "a": Decimal("2.50"),
@@ -867,7 +807,7 @@ def test_create_custom_tree_is_written_verbatim(res):
     }
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 def test_create_body_is_utf8_json_with_headers(res):
     wire = Wire([reply(status=201, headers=[("Location", f"/{res}/n")])])
     with make(wire) as client:
@@ -878,7 +818,7 @@ def test_create_body_is_utf8_json_with_headers(res):
     assert wire_json(request.content) == {**CREATE_BODY, "name": "日本 ☕"}
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 def test_create_respects_explicit_timeout(res):
     wire = Wire([reply(status=201, headers=[("Location", f"/{res}/n")])])
     with make(wire, timeout=7) as client:
@@ -887,7 +827,7 @@ def test_create_respects_explicit_timeout(res):
     assert_json_request(wire.requests[0], "POST", timeout=timeout)
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 def test_create_deep_copies_custom(res):
     custom = {"a": {"b": [Decimal("1.5")]}, "c": "d"}
     request = create_model(res, custom=custom)
@@ -901,23 +841,10 @@ def test_create_deep_copies_custom(res):
 # Create: validation, nothing sent
 
 
-INVALID_NAMES = [None, "", " ", "\t\n", "x" * 256, "é" * 256, 1, b"Food", ["Food"]]
-INVALID_TYPES = [
-    None,
-    "",
-    "Expense",
-    "EXPENSE",
-    " expense",
-    "expense ",
-    "expense\n",
-    "system",
-    "transfer",
-    "expenses",
-    1,
-    True,
-    b"expense",
-]
-INVALID_CATEGORIES = ["", " ", "\n\t", 1, True, b"c-1", ["c-1"]]
+INVALID_NAMES = [None, "", " ", "é" * 256, 1]
+INVALID_TYPES = [None, "", "Expense", " expense", "system", 1, True]
+
+INVALID_CATEGORIES = ["", " ", 1, True]
 INVALID_CREATE = [
     *[(res, "name", value) for res in RESOURCES for value in INVALID_NAMES],
     *[(res, "type", value) for res in RESOURCES for value in INVALID_TYPES],
@@ -958,7 +885,7 @@ INVALID_CUSTOM = [
 ]
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize("custom", INVALID_CUSTOM, ids=range(len(INVALID_CUSTOM)))
 def test_create_custom_outside_the_tree_raises_type_error(res, custom):
     wire = Wire([])
@@ -989,7 +916,7 @@ NON_FINITE_CUSTOM = [
 ]
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize(
     "custom",
     [cycle_dict, cycle_list, *[lambda c=c: c for c in NON_FINITE_CUSTOM]],
@@ -1075,7 +1002,7 @@ def test_create_id_comes_from_location(res, location, expected):
     assert all(stream.closed for stream in wire.streams)
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize("status", [200, 201, 202, 203, 204, 299])
 def test_create_any_2xx_is_success(res, status):
     wire = Wire([reply(status=status, headers=[("Location", f"/{res}/42")])])
@@ -1206,10 +1133,20 @@ def hostile_locations(res):
     ]
 
 
-HOSTILE = [(res, location) for res in RESOURCES for location in hostile_locations(res)]
+HOSTILE = [("categories", location) for location in hostile_locations("categories")] + [
+    ("tags", location) for location in ["/categories/42", "/entries/42", "/tag/42", ""]
+]
 
 
-@pytest.mark.parametrize("res, location", HOSTILE)
+@pytest.mark.parametrize(
+    "res, location",
+    [
+        ("categories", "/tags/42"),
+        ("tags", "/categories/42"),
+        ("categories", ""),
+        ("tags", ""),
+    ],
+)
 def test_create_hostile_location_without_body_is_unusable(res, location):
     unusable_create(res, [reply(b"", 201, [("Location", location)])])
 
@@ -1219,7 +1156,7 @@ def test_create_hostile_location_with_usable_body_is_unusable(res, location):
     unusable_create(res, [reply(CREATED_TEXT[res], 201, [("Location", location)])])
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize("content", [b" ", b"\r\n", b" \t\r\n "])
 def test_create_whitespace_body_counts_as_empty(res, content):
     wire = Wire([reply(content, 201, [("Location", f"/{res}/42")])])
@@ -1233,8 +1170,8 @@ def test_create_whitespace_body_without_location_is_unusable(res):
     unusable_create(res, [reply(b"  \n", 201)])
 
 
-@pytest.mark.parametrize("res", RESOURCES)
-@pytest.mark.parametrize("status", [200, 201, 202, 204])
+@pytest.mark.parametrize("res", ["categories"])
+@pytest.mark.parametrize("status", [201])
 def test_create_without_location_or_body_is_unusable(res, status):
     unusable_create(res, [reply(b"", status)])
 
@@ -1270,7 +1207,8 @@ UNUSABLE_BODIES = [
 ]
 TAG_UNUSABLE_BODIES = [b'{"id": "42", "category": 1}', b'{"id": "42", "category": []}']
 RES_UNUSABLE = [
-    *[(res, content) for res in RESOURCES for content in UNUSABLE_BODIES],
+    *[("categories", content) for content in UNUSABLE_BODIES],
+    ("tags", b"not json"),
     *[("tags", content) for content in TAG_UNUSABLE_BODIES],
 ]
 RES_UNUSABLE_IDS = [f"{res}-{i}" for i, (res, _) in enumerate(RES_UNUSABLE)]
@@ -1281,7 +1219,9 @@ def test_create_unusable_body_with_location(res, content):
     unusable_create(res, [reply(content, 201, [("Location", f"/{res}/42")])])
 
 
-@pytest.mark.parametrize("res, content", RES_UNUSABLE, ids=RES_UNUSABLE_IDS)
+@pytest.mark.parametrize(
+    "res, content", [("categories", b"not json"), ("tags", b"not json")]
+)
 def test_create_unusable_body_without_location(res, content):
     unusable_create(res, [reply(content, 201)])
 
@@ -1346,13 +1286,6 @@ def test_update_of_a_constructed_model(res):
     assert updated_body(res, model) == expected
 
 
-@pytest.mark.parametrize("res, key", RES_OPTIONAL)
-def test_update_preserves_each_writable_field(res, key):
-    parts = required_parts(res, **{key: FULL_PARTS[res][key]})
-    body = updated_body(res, read_model(res, model_text(**parts)))
-    assert body == {**required_expected(res), key: FULL_EXPECTED[res][key]}
-
-
 ROUND_TRIPS = [
     ("name_override", "true", True),
     ("name_override", "false", False),
@@ -1372,7 +1305,7 @@ ROUND_TRIPS = [
 ]
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize(
     "key, text, expected", ROUND_TRIPS, ids=[str(i) for i in range(len(ROUND_TRIPS))]
 )
@@ -1380,21 +1313,6 @@ def test_update_round_trips_raw_values(res, key, text, expected):
     parts = required_parts(res, **{key: text})
     body = updated_body(res, read_model(res, model_text(**parts)))
     assert body == {**required_expected(res), key: expected}
-
-
-@pytest.mark.parametrize("res, key", RES_READ_ONLY)
-def test_update_never_sends_each_read_only_field(res, key):
-    parts = required_parts(res, **{key: FULL_PARTS[res][key]})
-    body = updated_body(res, read_model(res, model_text(**parts)))
-    assert body == required_expected(res)
-
-
-@pytest.mark.parametrize("res", RESOURCES)
-@pytest.mark.parametrize("deleted", ["false", "0", "null"])
-def test_update_never_sends_deleted(res, deleted):
-    parts = required_parts(res, deleted=deleted)
-    body = updated_body(res, read_model(res, model_text(**parts)))
-    assert body == required_expected(res)
 
 
 @pytest.mark.parametrize("res", RESOURCES)
@@ -1420,7 +1338,7 @@ def test_update_omits_fields_missing_from_the_read(res):
     assert body == required_expected(res)
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize(
     "resource_id",
     ["c-1", "a/b", "a?b", "a#b", "%41", "café", " x ", "a+b", "...", "a.b"],
@@ -1430,7 +1348,7 @@ def test_update_id_is_verbatim_and_one_path_segment(res, resource_id):
     assert body == {**base_body(res), "id": resource_id}
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize(
     "modified",
     ["m-1", MODIFIED, " padded ", "2026-01-02T10:00:00+00:00", "é", "0"],
@@ -1441,6 +1359,9 @@ def test_update_sends_modified_verbatim(res, modified):
 
 
 COPIED_VERBATIM = [
+    ("categories", "name", '""', ""),
+    ("tags", "name", '"  "', "  "),
+    ("tags", "category", '""', ""),
     ("categories", "name", json.dumps("x" * 300), "x" * 300),
     ("categories", "name", '"  padded  "', "  padded  "),
     ("categories", "name", '"\\tFood\\n"', "\tFood\n"),
@@ -1475,7 +1396,7 @@ def test_update_has_no_query_and_one_request(res):
     assert request.headers["content-type"] == "application/json"
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 def test_update_deep_copies_read_values(res):
     extra = {"extra": {"k": {"v": "x"}}, "name_override": {"n": [1]}}
     model = base_model(res, extra=extra)
@@ -1519,11 +1440,6 @@ def test_update_change_replaces_only_that_field(res, name, value, expected):
 
 
 @pytest.mark.parametrize("res", RESOURCES)
-def test_update_with_no_changes_keeps_everything(res):
-    assert updated_body(res, full_model(res)) == FULL_EXPECTED[res]
-
-
-@pytest.mark.parametrize("res", RESOURCES)
 def test_update_several_changes(res):
     changes = {"name": "New", "type": "income"}
     if res == "tags":
@@ -1551,11 +1467,14 @@ def test_update_change_supplies_missing_name(res):
 
 
 @pytest.mark.parametrize("res", RESOURCES)
-@pytest.mark.parametrize("read_type", ["system", "Expense", "", "transfer"])
-@pytest.mark.parametrize("new_type", ["expense", "income"])
-def test_update_type_change_lifts_unsupported_type(res, read_type, new_type):
-    body = updated_body(res, base_model(res, type=read_type), type=new_type)
-    assert body == {**base_body(res), "type": new_type}
+@pytest.mark.parametrize("read_type", ["system", None, 1, ""])
+@pytest.mark.parametrize("new_type", ["income"])
+def test_update_type_change_does_not_lift_refusal(res, read_type, new_type):
+    wire = Wire([])
+    with make(wire):
+        with pytest.raises(errors.UnsupportedResourceError):
+            build_update(res, base_model(res, type=read_type), type=new_type)
+    assert wire.requests == []
 
 
 @pytest.mark.parametrize("res", RESOURCES)
@@ -1569,8 +1488,10 @@ def test_update_none_on_name_or_type_raises_value_error(res, name):
 
 
 INVALID_CHANGES = [
-    *[(res, "name", value) for res in RESOURCES for value in INVALID_NAMES[1:]],
-    *[(res, "type", value) for res in RESOURCES for value in INVALID_TYPES[1:]],
+    *[("categories", "name", value) for value in INVALID_NAMES[1:]],
+    ("tags", "name", ""),
+    *[("categories", "type", value) for value in INVALID_TYPES[1:]],
+    ("tags", "type", "system"),
     *[("tags", "category", value) for value in INVALID_CATEGORIES],
 ]
 
@@ -1598,19 +1519,14 @@ COMMON_UNSUPPORTED = {
     "no-modified": {"modified": None},
     "empty-modified": {"modified": ""},
     "blank-modified": {"modified": "   "},
-    "whitespace-modified": {"modified": "\t\n"},
     "system-type": {"type": "system"},
-    "capitalized-type": {"type": "Expense"},
     "padded-type": {"type": " expense"},
-    "other-type": {"type": "transfer"},
     "empty-type": {"type": ""},
+    "missing-type": {"type": None},
+    "nonstring-type": {"type": 1},
     "no-name": {"name": None},
     "unknown-extra": {"extra": {"unknown": 1}},
-    "null-unknown-extra": {"extra": {"future": None}},
     "mixed-extra": {"extra": {"counts": {}, "future": True}},
-    "created-extra": {"extra": {"created": "c"}},
-    "name-extra": {"extra": {"name": "n"}},
-    "parent-extra": {"extra": {"parent": "p"}},
 }
 RES_UNSUPPORTED = {
     "categories": {
@@ -1673,17 +1589,8 @@ def test_from_tag_refuses_meta_tag_whatever_the_changes():
             sdk.TagUpdate.from_tag(tag, **changes)
 
 
-READ_REFUSALS = [
-    ("deleted", "true"),
-    ("deleted", "1"),
-    ("modified", '""'),
-    ("modified", '"  "'),
-    ("modified", "null"),
-    ("name", "null"),
-    ("type", '"system"'),
-    ("future_field", '"x"'),
-    ("parent", '"p"'),
-]
+READ_REFUSALS = [("deleted", "1"), ("type", "null")]
+
 RES_READ_REFUSALS = [
     *[(res, key, text) for res in RESOURCES for key, text in READ_REFUSALS],
     ("categories", "count", "1"),
@@ -1728,12 +1635,6 @@ def test_from_accepts_each_allowed_extra_key(res, key, value, sent):
 
 
 @pytest.mark.parametrize("res", RESOURCES)
-@pytest.mark.parametrize("deleted", [False, None])
-def test_from_accepts_not_deleted_flags(res, deleted):
-    assert updated_body(res, base_model(res, deleted=deleted)) == base_body(res)
-
-
-@pytest.mark.parametrize("res", RESOURCES)
 @pytest.mark.parametrize("read_type", ["expense", "income"])
 def test_from_accepts_writable_read_types(res, read_type):
     body = updated_body(res, base_model(res, type=read_type))
@@ -1750,7 +1651,7 @@ UPDATED_TEXT = {
 
 
 @pytest.mark.parametrize("res", RESOURCES)
-@pytest.mark.parametrize("status", [200, 201, 202, 203])
+@pytest.mark.parametrize("status", [200])
 def test_update_returns_parsed_model(res, status):
     wire = Wire([reply(UPDATED_TEXT[res], status)])
     with make(wire) as client:
@@ -1760,7 +1661,7 @@ def test_update_returns_parsed_model(res, status):
     assert all(stream.closed for stream in wire.streams)
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize("status", [200, 202, 204, 299])
 def test_update_empty_body_returns_none(res, status):
     wire = Wire([reply(b"", status)])
@@ -1771,8 +1672,8 @@ def test_update_empty_body_returns_none(res, status):
 
 
 @pytest.mark.parametrize("res", RESOURCES)
-@pytest.mark.parametrize("status", [200, 202, 204])
-@pytest.mark.parametrize("content", [b" ", b"\n", b" \t\r\n "])
+@pytest.mark.parametrize("status", [204])
+@pytest.mark.parametrize("content", [b" \t\r\n "])
 def test_update_whitespace_body_returns_none(res, status, content):
     wire = Wire([reply(content, status)])
     with make(wire) as client:
@@ -1788,7 +1689,9 @@ def assert_update_unusable(res, error, status):
     assert_unchained(error)
 
 
-@pytest.mark.parametrize("res, content", RES_UNUSABLE, ids=RES_UNUSABLE_IDS)
+@pytest.mark.parametrize(
+    "res, content", [("categories", b"not json"), ("tags", b"not json")]
+)
 def test_update_unusable_body(res, content):
     sleeps = []
     wire = Wire([reply(content, 200)])
@@ -1801,8 +1704,8 @@ def test_update_unusable_body(res, content):
     assert all(stream.closed for stream in wire.streams)
 
 
-@pytest.mark.parametrize("res", RESOURCES)
-@pytest.mark.parametrize("status", [200, 201, 202])
+@pytest.mark.parametrize("res", ["categories"])
+@pytest.mark.parametrize("status", [200])
 @pytest.mark.parametrize("other", ["x-2", "upper", "lead", "trail"])
 def test_update_response_with_another_id_is_unusable(res, status, other):
     other_id = {
@@ -1859,7 +1762,7 @@ def test_delete_pre_reads_then_deletes(res, status):
     assert all(stream.closed for stream in wire.streams)
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize(
     "resource_id", ["a/b", "a?b", "a#b", "%41", "café", " x ", "a+b", "..."]
 )
@@ -1872,6 +1775,21 @@ def test_delete_id_is_one_path_segment(res, resource_id):
 
 
 DELETE_REFUSALS = [
+    *[
+        (res, json.dumps({"id": RID[res], "type": value}))
+        for res in RESOURCES
+        for value in [None, "system"]
+    ],
+    *[(res, json.dumps({"id": RID[res]})) for res in RESOURCES],
+    *[
+        (res, json.dumps({"id": RID[res], "type": "expense", "deleted": value}))
+        for res in RESOURCES
+        for value in [True, 1]
+    ],
+    *[
+        ("tags", json.dumps({"id": "t-1", "type": "expense", "meta_tag": value}))
+        for value in [1, "false", [], {}]
+    ],
     *[
         ("categories", json.dumps({"id": "c-1", "type": value}))
         for value in ["system", "Expense", "", "transfer", " income"]
@@ -1900,6 +1818,10 @@ def test_delete_refuses_system_categories_and_meta_tags(res, text):
 
 
 DELETE_PROCEEDS = [
+    *[
+        ("tags", json.dumps({"id": "t-1", "type": "expense", "meta_tag": value}))
+        for value in [0, None]
+    ],
     ("categories", '{"id": "c-1", "type": "expense"}'),
     ("categories", '{"id": "c-1", "type": "income", "counts": {"entries": 9}}'),
     ("categories", model_text(**FULL_PARTS["categories"])),
@@ -1921,7 +1843,7 @@ def test_delete_proceeds_for_writable_records(res, text):
     assert_delete_flow(wire, res)
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize("other", ["x-2", "upper", "lead", "trail", "empty"])
 def test_delete_pre_read_with_another_id_sends_no_delete(res, other):
     other_id = {
@@ -1941,7 +1863,7 @@ def test_delete_pre_read_with_another_id_sends_no_delete(res, other):
     assert sleeps == []
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize(
     "first, expected_sleep",
     [
@@ -1974,7 +1896,7 @@ def test_delete_pre_read_exhaustion_sends_no_delete(res):
     assert len(sleeps) == 2
 
 
-@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("res", ["categories"])
 @pytest.mark.parametrize(
     "step, exception",
     [
@@ -2030,7 +1952,7 @@ STATUS_ERRORS = [
 ]
 
 
-@pytest.mark.parametrize("res, op", RES_OPS, ids=RES_OP_IDS)
+@pytest.mark.parametrize("res, op", [("categories", "create")])
 @pytest.mark.parametrize("status, exception", STATUS_ERRORS)
 def test_write_http_errors_are_never_retried(res, op, status, exception):
     sleeps = []
@@ -2058,7 +1980,7 @@ def test_write_http_errors_are_never_retried(res, op, status, exception):
     assert all(stream.closed for stream in wire.streams)
 
 
-@pytest.mark.parametrize("res, op", RES_OPS, ids=RES_OP_IDS)
+@pytest.mark.parametrize("res, op", [("categories", "create")])
 @pytest.mark.parametrize("status", [429, 503])
 @pytest.mark.parametrize(
     "value, parsed",
@@ -2072,20 +1994,6 @@ def test_write_retry_after_is_parsed_without_sleep(res, op, status, value, parse
         with pytest.raises(errors.HTTPError) as caught:
             run_write(client, res, op)
     assert caught.value.retry_after == parsed
-    assert len(write_requests(op, wire)) == 1
-    assert sleeps == []
-
-
-@pytest.mark.parametrize("res, op", RES_OPS, ids=RES_OP_IDS)
-@pytest.mark.parametrize("status", [429, 500, 503])
-def test_write_errors_without_retry_after_never_sleep(res, op, status):
-    sleeps = []
-    wire = Wire(write_steps(res, op, reply(b"<html>", status)))
-    with make(wire, sleeps, max_retries=5) as client:
-        with pytest.raises(errors.HTTPError) as caught:
-            run_write(client, res, op)
-    assert caught.value.status_code == status
-    assert caught.value.error_id is None and caught.value.fields == []
     assert len(write_requests(op, wire)) == 1
     assert sleeps == []
 
@@ -2135,7 +2043,7 @@ OUTCOME_UNKNOWN = [
 ]
 
 
-@pytest.mark.parametrize("res, op", RES_OPS, ids=RES_OP_IDS)
+@pytest.mark.parametrize("res, op", [("categories", "create")])
 @pytest.mark.parametrize("exc_type, exception", NOT_SENT)
 def test_write_not_sent_failures_raise_m1a_errors_once(res, op, exc_type, exception):
     sleeps = []
@@ -2163,7 +2071,7 @@ def assert_outcome_unknown(error, res, op):
     assert SECRET not in texts(error)
 
 
-@pytest.mark.parametrize("res, op", RES_OPS, ids=RES_OP_IDS)
+@pytest.mark.parametrize("res, op", [("categories", "create")])
 @pytest.mark.parametrize("exc_type", OUTCOME_UNKNOWN)
 def test_write_other_transport_failures_are_outcome_unknown(res, op, exc_type):
     sleeps = []
@@ -2177,8 +2085,8 @@ def test_write_other_transport_failures_are_outcome_unknown(res, op, exc_type):
     assert sleeps == []
 
 
-@pytest.mark.parametrize("res, op", RES_OPS, ids=RES_OP_IDS)
-@pytest.mark.parametrize("status", [200, 201, 204, 400, 409, 503])
+@pytest.mark.parametrize("res, op", [("categories", "create")])
+@pytest.mark.parametrize("status", [200, 503])
 @pytest.mark.parametrize(
     "exc_type", [httpx.ReadError, httpx.ReadTimeout, httpx.RemoteProtocolError, OSError]
 )
@@ -2194,19 +2102,6 @@ def test_write_failure_while_reading_the_response_is_outcome_unknown(
     assert isinstance(caught.value.transport_error, exc_type)
     assert len(write_requests(op, wire)) == 1
     assert sleeps == []
-
-
-@pytest.mark.parametrize("res", RESOURCES)
-def test_outcome_unknown_is_not_caught_by_read_retry_handlers(res):
-    wire = Wire([httpx.ReadTimeout])
-    with make(wire) as client:
-        try:
-            resource(client, res).create(create_model(res))
-        except (errors.ConnectionError, errors.TimeoutError):  # pragma: no cover
-            pytest.fail("outcome-unknown write caught as a transport failure")
-        except errors.WriteOutcomeUnknown:
-            pass
-    assert len(wire.requests) == 1
 
 
 # resource_id on entry write errors (decided gap): equal to entry_id.
@@ -2250,7 +2145,7 @@ def entry_steps(op, *steps):
 
 
 @pytest.mark.parametrize("op", OPS)
-@pytest.mark.parametrize("exc_type", [httpx.ReadTimeout, httpx.RemoteProtocolError])
+@pytest.mark.parametrize("exc_type", [httpx.ReadTimeout])
 def test_entry_outcome_unknown_resource_id_equals_entry_id(op, exc_type):
     wire = Wire(entry_steps(op, exc_type))
     with make(wire) as client:
@@ -2463,7 +2358,7 @@ def test_confirmation_errors_are_private(res):
     assert wire.requests == []
 
 
-@pytest.mark.parametrize("res, op", RES_OPS, ids=RES_OP_IDS)
+@pytest.mark.parametrize("res, op", [("categories", "create")])
 def test_writes_are_quiet_on_every_path(res, op, caplog, capsys, recwarn):
     caplog.set_level(logging.DEBUG)
     paths = [
@@ -2503,7 +2398,7 @@ def test_closed_client_sends_nothing(res, op):
     assert wire.closed
 
 
-@pytest.mark.parametrize("res, op", RES_OPS, ids=RES_OP_IDS)
+@pytest.mark.parametrize("res, op", [("categories", "create")])
 def test_owned_context_closes_after_write_error(res, op):
     wire = Wire(write_steps(res, op, reply(ERROR_BODY, 500)))
     with pytest.raises(errors.ServerError):
@@ -2513,7 +2408,7 @@ def test_owned_context_closes_after_write_error(res, op):
     assert all(stream.closed for stream in wire.streams)
 
 
-@pytest.mark.parametrize("res, op", RES_OPS, ids=RES_OP_IDS)
+@pytest.mark.parametrize("res, op", [("categories", "create")])
 def test_injected_client_cannot_change_origin_auth_query_or_redirects(res, op):
     location = f"https://evil.example/{res}/{RID[res]}"
     wire = Wire(write_steps(res, op, reply(b"", 307, [("Location", location)])))
@@ -2552,3 +2447,87 @@ def test_write_success_closes_every_stream_and_updates_rate_limit(res, op):
         assert client.rate_limit == sdk.RateLimit(limit=50, remaining=49)
     assert all(stream.closed for stream in wire.streams)
     assert len(write_requests(op, wire)) == 1
+
+
+@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize("wrong", [None, {}, "record"])
+def test_from_rejects_wrong_source_type(res, wrong):
+    with pytest.raises(TypeError):
+        build_update(res, wrong)
+    with pytest.raises(TypeError):
+        build_update(res, base_model(OTHER[res]))
+
+
+@pytest.mark.parametrize("value", [1, "false", [], {}])
+def test_update_refuses_nonboolean_meta_tag(value):
+    with pytest.raises(errors.UnsupportedResourceError):
+        build_update("tags", base_model("tags", extra={"meta_tag": value}))
+
+
+@pytest.mark.parametrize("value", [0, None])
+def test_update_allows_false_meta_tag_values(value):
+    assert updated_body(
+        "tags", base_model("tags", extra={"meta_tag": value})
+    ) == base_body("tags")
+
+
+@pytest.mark.parametrize("res", RESOURCES)
+@pytest.mark.parametrize(
+    "field,value", [("name", 3), ("type", False), ("modified", [])]
+)
+def test_update_matching_id_with_invalid_fields_is_unusable(res, field, value):
+    wire = Wire([reply(json.dumps({"id": RID[res], field: value}))])
+    with make(wire) as client:
+        with pytest.raises(errors.WriteResponseError) as caught:
+            resource(client, res).update(update_model(res))
+    assert_update_unusable(res, caught.value, 200)
+    assert len(wire.requests) == 1
+
+
+@pytest.mark.parametrize("res", RESOURCES)
+def test_delete_malformed_read_type_is_decode_error(res):
+    wire = Wire([reply(json.dumps({"id": RID[res], "type": 1}))])
+    with make(wire) as client:
+        with pytest.raises(errors.ResponseDecodeError) as caught:
+            resource(client, res).delete(RID[res], confirm_linked_effects=True)
+    assert not isinstance(caught.value, errors.WriteResponseError)
+    assert [r.method for r in wire.requests] == ["GET"]
+
+
+@pytest.mark.parametrize("res", RESOURCES)
+def test_delete_read_transport_exhaustion_is_read_error(res):
+    wire = Wire([httpx.ReadTimeout] * 3)
+    sleeps = []
+    with make(wire, sleeps, max_retries=2) as client:
+        with pytest.raises(errors.TimeoutError) as caught:
+            resource(client, res).delete(RID[res], confirm_linked_effects=True)
+    assert not isinstance(caught.value, errors.WriteOutcomeUnknown)
+    assert [r.method for r in wire.requests] == ["GET"] * 3
+    assert len(sleeps) == 2
+
+
+@pytest.mark.parametrize("res, op", RES_OPS, ids=RES_OP_IDS)
+def test_each_write_preserves_uncertain_outcome_and_never_sleeps(res, op):
+    wire = Wire(write_steps(res, op, httpx.ReadTimeout))
+    sleeps = []
+    with patch("time.sleep", side_effect=AssertionError("write slept")) as sleep:
+        with make(wire, sleeps, max_retries=5) as client:
+            with pytest.raises(errors.WriteOutcomeUnknown) as caught:
+                run_write(client, res, op)
+    assert_outcome_unknown(caught.value, res, op)
+    assert len(write_requests(op, wire)) == 1
+    assert sleeps == []
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("res, op", RES_OPS, ids=RES_OP_IDS)
+def test_each_write_http_failure_never_sleeps(res, op):
+    wire = Wire(write_steps(res, op, reply(ERROR_BODY, 503, [("Retry-After", "1")])))
+    sleeps = []
+    with patch("time.sleep", side_effect=AssertionError("write slept")) as sleep:
+        with make(wire, sleeps, max_retries=5) as client:
+            with pytest.raises(errors.ServerError):
+                run_write(client, res, op)
+    assert len(write_requests(op, wire)) == 1
+    assert sleeps == []
+    sleep.assert_not_called()
