@@ -237,3 +237,160 @@ def test_grant_that_dies_after_two_refreshes_is_never_refreshed_again():
     assert (second.value.status_code, second.value.error_code) == (400, "invalid_grant")
     assert len(wire.api) == 5
     assert wire.api[-1].headers["authorization"] == "Bearer synthetic-access-2"
+
+
+# TEST-8: bools are not ints, custom-data cycles, early from_* failures and
+# Decimal normalization on request models.
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: sdk.RetryPolicy(max_retries=True),
+        lambda: sdk.EntryRepeatSpec(
+            start=datetime.date(2026, 1, 1),
+            frequency="monthly",
+            interval=True,
+        ),
+        lambda: sdk.EntryCreate(
+            amount=True,
+            currency="EUR",
+            date=datetime.date(2026, 1, 1),
+            account="a",
+            category="c",
+        ),
+        lambda: sdk.AccountCreate(name="n", currency="EUR", initial_balance=False),
+        lambda: sdk.BudgetCreate(name="n", type="regular", limit=True, currency="EUR"),
+    ],
+    ids=[
+        "max-retries",
+        "repeat-interval",
+        "entry-amount",
+        "account-balance",
+        "budget-limit",
+    ],
+)
+def test_bools_are_rejected_where_ints_are_accepted(build):
+    with pytest.raises(TypeError):
+        build()
+
+
+def entry_create(**changes):
+    fields = {
+        "amount": Decimal("1"),
+        "currency": "EUR",
+        "date": datetime.date(2026, 1, 1),
+        "account": "a",
+        "category": "c",
+    }
+    fields.update(changes)
+    return sdk.EntryCreate(**fields)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda custom: entry_create(custom=custom),
+        lambda custom: sdk.AccountCreate(name="n", currency="EUR", custom=custom),
+        lambda custom: sdk.BudgetCreate(
+            name="n", type="regular", limit=1, currency="EUR", custom=custom
+        ),
+    ],
+    ids=["entry", "account", "budget"],
+)
+@pytest.mark.parametrize("cycle", [cycle_dict, cycle_list], ids=["dict", "list"])
+def test_custom_data_cycles_are_rejected(build, cycle):
+    with pytest.raises(ValueError):
+        build({"data": cycle()})
+
+
+ENTRY = {
+    "id": "e-1",
+    "amount": -1.5,
+    "currency": {"code": "EUR"},
+    "date": "2026-01-01",
+    "account": "a",
+    "category": "c",
+    "modified": "2026-01-01 00:00:00",
+}
+ACCOUNT = {
+    "id": "a-1",
+    "name": "Cash",
+    "currency": {"code": "EUR"},
+    "modified": "2026-01-01 00:00:00",
+}
+BUDGET = {
+    "id": "b-1",
+    "name": "Food",
+    "type": "regular",
+    "limit": 10,
+    "currency": {"code": "EUR"},
+    "modified": "2026-01-01 00:00:00",
+}
+
+
+@pytest.mark.parametrize(
+    "path,body,update",
+    [
+        (
+            "entries",
+            ENTRY,
+            lambda record: sdk.EntryUpdate.from_entry(record, amount=1.5),
+        ),
+        ("accounts", ACCOUNT, lambda r: sdk.AccountUpdate.from_account(r, name=1)),
+        ("budgets", BUDGET, lambda r: sdk.BudgetUpdate.from_budget(r, limit=1.5)),
+    ],
+    ids=["entry", "account", "budget"],
+)
+def test_from_failure_happens_before_any_write(path, body, update):
+    wire = Wire([reply(json.dumps(body))])
+    with make(wire) as client:
+        record = getattr(client, path).get(body["id"])
+        with pytest.raises(TypeError):
+            getattr(client, path).update(
+                update(record), **({"scope": "all"} if path == "budgets" else {})
+            )
+    assert [request.method for request in wire.requests] == ["GET"]
+
+
+@pytest.mark.parametrize(
+    "build,attribute,expected",
+    [
+        (lambda: entry_create(amount=5), "amount", Decimal(5)),
+        (lambda: entry_create(amount=Decimal("1.50")), "amount", Decimal("1.50")),
+        (
+            lambda: sdk.EntryTransactionSpec(account="b", currency="USD", rate=2),
+            "rate",
+            Decimal(2),
+        ),
+        (
+            lambda: sdk.AccountCreate(name="n", currency="EUR", initial_balance=3),
+            "initial_balance",
+            Decimal(3),
+        ),
+        (
+            lambda: sdk.BudgetCreate(name="n", type="regular", limit=7, currency="EUR"),
+            "limit",
+            Decimal(7),
+        ),
+    ],
+    ids=[
+        "entry-int",
+        "entry-digits",
+        "transfer-rate",
+        "account-balance",
+        "budget-limit",
+    ],
+)
+def test_request_amounts_are_normalized_to_decimal(build, attribute, expected):
+    value = getattr(build(), attribute)
+    assert type(value) is Decimal
+    assert value == expected
+    assert str(value) == str(expected)
+
+
+def test_entry_create_sends_the_exact_decimal_digits():
+    wire = Wire([reply(b"", 201, [("Location", "/entries/e-9")])])
+    with make(wire) as client:
+        client.entries.create(entry_create(amount=Decimal("1.50")))
+    assert b'"amount":1.50' in wire.requests[0].content
