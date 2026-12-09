@@ -26,7 +26,13 @@ from ._entry_models import (
     EntrySplit,
     EntryTransaction,
 )
-from ._entry_writes import EntryCreate, EntryCreated, EntryUpdate
+from ._entry_writes import (
+    EntryCreate,
+    EntryCreated,
+    EntryUpdate,
+    RepeatRule,
+    TransferCompanion,
+)
 from ._models import Account, Category, Currency, Tag
 from ._pagination import Page
 from ._profile import Profile
@@ -58,6 +64,7 @@ __all__ = [
     "Page",
     "Profile",
     "RateLimit",
+    "RepeatRule",
     "RetryPolicy",
     "Summary",
     "SummaryTotals",
@@ -69,5 +76,6 @@ __all__ = [
     "TagCreated",
     "TagUpdate",
     "ToshlClient",
+    "TransferCompanion",
     "errors",
 ]
