@@ -129,6 +129,13 @@ Every resource is an attribute of the client. Read methods:
 
 Response models are dataclasses (`Account`, `Category`, `Tag`, `Entry`, `Budget`, `Summary` and others, all exported from `toshl_sdk`). Known fields are typed; fields the SDK does not model stay in `.extra`, with fractional numbers kept as `Decimal`. Unknown enum values are accepted as plain strings, and tombstones (`{"id": ..., "deleted": true}`) parse.
 
+Entry dates are `datetime.date`. Budget, budget history, summary and budget recurrence dates (`from_`, `to`, `start`, `end`) are the server's raw strings, not `datetime.date`: they can be calendar-invalid, as in Toshl's own examples (`2013-02-30`). Parse them yourself where you need dates, for example:
+
+```python
+try: start = date.fromisoformat(budget.from_ or "")
+except ValueError: start = None
+```
+
 Write methods:
 
 | Resource | Create | Update | Delete |

@@ -17,7 +17,7 @@ Breaking changes to the public API, made while nothing is published. Each rule b
 
 ## Dates
 
-- API-1. To be decided (see the PR).
+- API-1 (typed budget dates) was considered and rejected. #7 keeps `Budget.from_`/`to`, `BudgetHistory.from_`/`to`, `Summary.from_`/`to` and `BudgetRecurrence.start`/`end` as the server's opaque strings on purpose: Toshl's documented examples contain calendar-invalid dates such as `2013-02-30`. Typed dates would either break those reads or turn invalid values into None, which is ambiguous with a missing field and complicates the #27 BudgetUpdate round-trip. No rule changes.
 
 ## Retry-After
 
