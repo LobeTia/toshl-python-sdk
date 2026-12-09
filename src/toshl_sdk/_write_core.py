@@ -237,19 +237,11 @@ def _updated(
     id: str,
     content: bytes,
     parse: Callable[[object], _Record],
-    *,
-    entry: bool = False,
 ) -> _Record | None:
-    """The updated record, or None for an empty body.
-
-    ``entry`` keeps the #8 error shape for entries: ``entry_id`` is set as well
-    as ``resource_id``.
-    """
+    """The updated record, or None for an empty body."""
     if _blank(content):
         return None
     record = _response_record(content, parse)
     if record is None or record.id != id:
-        if entry:
-            raise errors.WriteResponseError(status, id) from None
         raise errors.WriteResponseError(status, resource_id=id) from None
     return record

@@ -77,21 +77,14 @@ class WriteResponseError(ResponseDecodeError):
     """A write succeeded (2xx) but its response was unusable.
 
     The change was applied; only the response or its ``Location`` could not be
-    used. ``status_code`` is the HTTP status and ``entry_id`` the entry ID when
-    it is verified, otherwise None. The message is fixed text and never
-    contains response data.
+    used. ``status_code`` is the HTTP status and ``resource_id`` the written
+    record's ID when it is verified, otherwise None. The message is fixed text
+    and never contains response data.
     """
 
-    def __init__(
-        self,
-        status_code: int,
-        entry_id: str | None = None,
-        *,
-        resource_id: str | None = None,
-    ) -> None:
+    def __init__(self, status_code: int, *, resource_id: str | None = None) -> None:
         self.status_code = status_code
-        self.entry_id = entry_id
-        self.resource_id: str | None = entry_id if resource_id is None else resource_id
+        self.resource_id = resource_id
         super().__init__("Toshl write was applied but its response was unusable.")
 
 
@@ -113,25 +106,23 @@ class UnsupportedEntryError(UnsupportedResourceError):
 class WriteOutcomeUnknown(ToshlError):
     """A write request may or may not have been applied.
 
-    ``method`` is ``"POST"``, ``"PUT"`` or ``"DELETE"``, ``entry_id`` the entry
-    ID (None for create) and ``transport_error`` the underlying HTTPX or OS
-    exception, which is not chained. Its ``request`` carries the Authorization
-    header, so never log it wholesale. The write is never retried: re-read the
-    entry before acting. This is deliberately not a ``ConnectionError`` or
+    ``method`` is ``"POST"``, ``"PUT"`` or ``"DELETE"``, ``resource_id`` the
+    written record's ID (None for create) and ``transport_error`` the
+    underlying HTTPX or OS exception, which is not chained. Its ``request``
+    carries the Authorization header, so never log it wholesale. The write is
+    never retried: re-read the record before acting. This is deliberately not a ``ConnectionError`` or
     ``TimeoutError``, so read-retry handlers cannot swallow it.
     """
 
     def __init__(
         self,
         method: Literal["POST", "PUT", "DELETE"],
-        entry_id: str | None,
         *,
         transport_error: Exception,
         resource_id: str | None = None,
     ) -> None:
         self.method = method
-        self.entry_id = entry_id
-        self.resource_id: str | None = entry_id if resource_id is None else resource_id
+        self.resource_id = resource_id
         self.transport_error = transport_error
         super().__init__("Toshl write outcome is unknown; re-read before acting.")
 

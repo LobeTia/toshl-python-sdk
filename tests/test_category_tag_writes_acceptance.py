@@ -999,7 +999,7 @@ def unusable_create(res, steps):
     assert error.status_code == steps[0][0]
     # The id is never verified here: both attributes are None.
     assert error.resource_id is None
-    assert error.entry_id is None
+    assert not hasattr(error, "entry_id")
     assert_unchained(error)
     assert len(wire.requests) == 1
     assert all(stream.closed for stream in wire.streams)
@@ -1597,7 +1597,7 @@ def assert_update_unusable(res, error, status):
     assert type(error) is errors.WriteResponseError
     assert error.status_code == status
     assert error.resource_id == RID[res]
-    assert error.entry_id is None
+    assert not hasattr(error, "entry_id")
     assert_unchained(error)
 
 
@@ -1979,7 +1979,7 @@ def assert_outcome_unknown(error, res, op):
     assert not isinstance(error, (builtins.ConnectionError, builtins.TimeoutError))
     assert error.method == WRITE_METHOD[op]
     assert error.resource_id == (None if op == "create" else RID[res])
-    assert error.entry_id is None
+    assert not hasattr(error, "entry_id")
     assert_unchained(error)
     assert SECRET not in texts(error)
 
@@ -2017,7 +2017,7 @@ def test_write_failure_while_reading_the_response_is_outcome_unknown(
     assert sleeps == []
 
 
-# resource_id on entry write errors (decided gap): equal to entry_id.
+# resource_id on entry write errors: the only ID attribute (tech-debt-1 API-3).
 
 
 ENTRY_ID = "e-1"
@@ -2065,7 +2065,7 @@ def test_entry_outcome_unknown_resource_id_equals_entry_id(op, exc_type):
         with pytest.raises(errors.WriteOutcomeUnknown) as caught:
             run_entry_write(client, op)
     expected = None if op == "create" else ENTRY_ID
-    assert caught.value.entry_id == expected
+    assert not hasattr(caught.value, "entry_id")
     assert caught.value.resource_id == expected
 
 
@@ -2075,7 +2075,7 @@ def test_entry_update_unusable_resource_id_equals_entry_id(content):
     with make(wire) as client:
         with pytest.raises(errors.WriteResponseError) as caught:
             run_entry_write(client, "update")
-    assert caught.value.entry_id == ENTRY_ID
+    assert not hasattr(caught.value, "entry_id")
     assert caught.value.resource_id == ENTRY_ID
 
 
@@ -2093,7 +2093,7 @@ def test_entry_create_unusable_resource_id_is_none(step):
     with make(wire) as client:
         with pytest.raises(errors.WriteResponseError) as caught:
             run_entry_write(client, "create")
-    assert caught.value.entry_id is None
+    assert not hasattr(caught.value, "entry_id")
     assert caught.value.resource_id is None
 
 

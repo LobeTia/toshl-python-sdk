@@ -116,14 +116,12 @@ class _EntriesSpec(_ReadBase[Entry]):
             method="PUT",
             path=self._member(request.id),
             content=request._wire(),
-            entry_id=request.id,
+            resource_id=request.id,
             params=params,
         )
 
     def _update_result(self, request: EntryUpdate, written: _Written) -> Entry | None:
-        return _updated(
-            written.status, request.id, written.content, _parse_entry, entry=True
-        )
+        return _updated(written.status, request.id, written.content, _parse_entry)
 
     def _delete_check(
         self, scope: str | None, confirm_linked_effects: bool
@@ -157,7 +155,7 @@ class _EntriesSpec(_ReadBase[Entry]):
             method="DELETE",
             path=self._member(id),
             content=None,
-            entry_id=id,
+            resource_id=id,
             params=params,
         )
 

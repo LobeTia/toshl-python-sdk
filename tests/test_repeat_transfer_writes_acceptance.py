@@ -761,7 +761,7 @@ def test_repeating_update_errors_follow_8_once_without_sleep(steps, exception):
     assert sleeps == []
     if exception is errors.WriteOutcomeUnknown:
         assert caught.value.method == "PUT"
-        assert caught.value.entry_id == ENTRY_ID
+        assert caught.value.resource_id == ENTRY_ID
 
 
 # Delete
