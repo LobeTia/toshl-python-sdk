@@ -6,7 +6,7 @@
 # pinned tools, lints and type-checks for Python 3.11, runs the acceptance
 # tests from a copy outside the checkout with sockets disabled, and runs any
 # examples/*.py offline. Examples may import only the standard library,
-# toshl_sdk and httpx (its runtime dependency, for mock transports).
+# toshl_sdk and httpx (scripts/check_example_imports.py).
 #
 # Silent on success: no output, exit 0. On failure it prints only the failing
 # step and its output (test failures are capped), then exits non-zero.
@@ -68,7 +68,9 @@ step "build"
 run env PIP_CONSTRAINT="$repo/.github/build-constraints.txt" \
   "$venv/python" -m build -q --outdir "$work/dist" "$repo"
 run "$venv/python" -m twine check "$work"/dist/*
-run bash -c 'tar -tzf "$1" | grep -q "/src/toshl_sdk/py.typed$"' _ "$work"/dist/*.tar.gz
+# grep without -q reads all of tar's output, so pipefail never sees a SIGPIPE.
+sdist_has_py_typed() { tar -tzf "$1" | grep "/src/toshl_sdk/py.typed$" >/dev/null; }
+run sdist_has_py_typed "$work"/dist/*.tar.gz
 run "$venv/python" -m pip install -q --disable-pip-version-check "$work"/dist/*.whl
 if [[ -n "$httpx_version" ]]; then
   run "$venv/python" -m pip install -q --disable-pip-version-check "httpx==$httpx_version"
@@ -85,6 +87,8 @@ if [[ $tests_only -eq 0 ]]; then
 
   step "public type completeness (100%)"
   cd "$work"
+  # basedpyright 1.40.2 does not find the installed wheel from --pythonpath
+  # alone: the venv's bin directory must also come first on PATH (issue-32).
   run env PATH="$venv:$PATH" "$venv/basedpyright" --pythonpath "$venv/python" --pythonversion 3.11 --verifytypes toshl_sdk --ignoreexternal
 fi
 
@@ -105,22 +109,8 @@ shopt -s nullglob
 examples=("$repo"/examples/*.py)
 if [[ ${#examples[@]} -gt 0 ]]; then
   step "examples"
-  import_check='import ast, sys
-path = sys.argv[1]
-tree = ast.parse(open(path, encoding="utf-8").read(), path)
-allowed = set(sys.stdlib_module_names) | {"toshl_sdk", "httpx", "__future__"}
-for node in ast.walk(tree):
-    names = []
-    if isinstance(node, ast.Import):
-        names = [alias.name for alias in node.names]
-    elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-        names = [node.module]
-    for name in names:
-        if name.split(".")[0] not in allowed:
-            sys.exit(f"{path}: imports {name}, outside stdlib, toshl_sdk and httpx")
-'
+  run "$venv/python" -I "$repo/scripts/check_example_imports.py" "${examples[@]}"
   for example in "${examples[@]}"; do
-    run "$venv/python" -I -c "$import_check" "$example"
     run "$venv/python" -I "$example"
   done
 fi
