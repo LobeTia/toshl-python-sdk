@@ -17,3 +17,12 @@ packages = ["src/toshl_sdk"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src/toshl_sdk", "pyproject.toml", "LICENSE"]
+
+[tool.mutmut]
+# Weekly advisory mutation run (.github/workflows/mutation.yml). Mirrors the
+# validate.sh test semantics: sockets disabled, pytest-socket loaded explicitly.
+# mutmut_ids lives in .github/mutation (PYTHONPATH is set by the workflow) and
+# only makes test ids stable.
+source_paths = ["src/toshl_sdk"]
+pytest_add_cli_args = ["-p", "pytest_socket", "-p", "mutmut_ids", "--disable-socket"]
+pytest_add_cli_args_test_selection = ["tests"]
