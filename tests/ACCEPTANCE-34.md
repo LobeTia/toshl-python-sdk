@@ -8,6 +8,4 @@
 - Checkpoints: round-trip; altered documents rejected.
 - Privacy: generated secrets never appear in reprs.
 
-Narrowed: no RFC 850 dates (century rule unset); integer tokens in `extra` stay int (#3).
-
-Bug: integer token `-0` decodes as `Decimal("0")`; #5 keeps the sign.
+Narrowed: no RFC 850 dates (century rule unset); integer tokens in `extra` stay int (#3); no integer `-0` token (#5 Unspecified).

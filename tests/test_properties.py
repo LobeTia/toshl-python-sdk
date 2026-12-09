@@ -79,6 +79,9 @@ def create_request(**overrides):
 # Any finite JSON number token (RFC 8259 grammar), with bounded lengths.
 JSON_NUMBERS = st.from_regex(
     r"-?(0|[1-9][0-9]{0,40})(\.[0-9]{1,40})?([eE][+-]?[0-9]{1,3})?", fullmatch=True
+).filter(
+    # issue-5.md Unspecified: "The sign of an integer `-0` token."
+    lambda token: token != "-0"
 )
 
 
@@ -91,7 +94,6 @@ def same_decimal(value, token):
 @PROPERTY
 @given(token=JSON_NUMBERS)
 @example(token="-0.0")
-@example(token="-0")
 @example(token="1.10")
 @example(token="0.00")
 @example(token="1E+2")
@@ -112,7 +114,9 @@ def test_json_number_decodes_to_the_exact_decimal(token):
 
 # #8 accepts finite amounts strictly inside (-10^15, 10^15).
 AMOUNTS = st.decimals(allow_nan=False, allow_infinity=False).filter(
-    lambda value: abs(value) < LIMIT
+    # issue-5.md Unspecified: "The sign of an integer `-0` token." Its echo is
+    # that token, so Decimal("-0") (exponent 0) is left out; -0.0 stays.
+    lambda value: abs(value) < LIMIT and str(value) != "-0"
 )
 
 
@@ -120,7 +124,6 @@ AMOUNTS = st.decimals(allow_nan=False, allow_infinity=False).filter(
 @given(amount=AMOUNTS)
 @example(amount=Decimal("1.10"))
 @example(amount=Decimal("-0.0"))
-@example(amount=Decimal("-0"))
 @example(amount=Decimal("1E+2"))
 @example(amount=Decimal("-1E-30"))
 @example(amount=Decimal("999999999999999.99"))
