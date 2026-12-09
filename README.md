@@ -210,7 +210,7 @@ Each behaviour above is specified in a per-issue contract that the acceptance te
 
 ## Contributing
 
-Work is tracked in [GitHub issues](https://github.com/LobeTia/toshl-python-sdk/issues). Read [AGENTS.md](https://github.com/LobeTia/toshl-python-sdk/blob/main/AGENTS.md) for the workflow and run `scripts/validate.sh` before opening a PR. The [implementation plan](https://github.com/LobeTia/toshl-python-sdk/blob/main/docs/implementation-plan.md) and [research notes](https://github.com/LobeTia/toshl-python-sdk/blob/main/docs/research.md) record the design. Never commit credentials or real financial data.
+Work is tracked in [GitHub issues](https://github.com/LobeTia/toshl-python-sdk/issues). Read [AGENTS.md](https://github.com/LobeTia/toshl-python-sdk/blob/main/AGENTS.md) for the workflow and run `scripts/validate.sh` before opening a PR. The [research notes](https://github.com/LobeTia/toshl-python-sdk/blob/main/docs/research.md) and [contracts](https://github.com/LobeTia/toshl-python-sdk/tree/main/docs/contracts) record the design. Never commit credentials or real financial data.
 
 ## License
 
