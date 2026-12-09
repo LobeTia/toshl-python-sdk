@@ -99,12 +99,14 @@ class UnsupportedResourceError(ToshlError):
     """A resource cannot be updated or deleted safely; no write was sent."""
 
 
-class UnsupportedEntryError(ToshlError):
+class UnsupportedEntryError(UnsupportedResourceError):
     """The entry cannot be updated or deleted safely by this SDK.
 
-    Raised before any write request is sent, for example for repeats,
-    transfers, deleted entries and entries with unknown fields. The message is
-    fixed text and never contains entry data.
+    Raised before any write request is sent, for example for deleted entries,
+    entries without ``modified``, entries with unknown fields, a repeating
+    entry without a scope, or a transfer delete without
+    ``confirm_linked_effects=True``. The message is fixed text and never
+    contains entry data.
     """
 
 
