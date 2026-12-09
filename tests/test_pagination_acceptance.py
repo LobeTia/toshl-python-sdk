@@ -617,12 +617,14 @@ UNSAFE = {
     "encoded-slash": "/{r}%2F?page=1",
     "path-case": "/{U}?page=1",
     "fragment": "/{r}?page=1#frag",
+    "empty-path-query": "https://api.toshl.com?page=1",
 }
 SUSPICIOUS = {
     "space": "/{r}?page=1&q=a b",
     "leading-space": " /{r}?page=1",
     "tab": "/{r}?page=1&q=\t",
     "control": "/{r}?page=1&q=\x01",
+    "delete-char": "/{r}?page=1&q=\x7f",
     "backslash-path": "/{r}\\?page=1",
     "backslash-host": "https:\\\\evil.invalid\\{r}?page=1",
     "backslash-userinfo": "https://evil.invalid\\@api.toshl.com/{r}?page=1",
