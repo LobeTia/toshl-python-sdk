@@ -189,10 +189,13 @@ def consume(client: ToshlClient, day: date, entry_create: EntryCreate,
     assert_type(client.entries.get("entry").date, date | None)
     assert_type(client.budgets.get("budget").from_, str | None)
     assert_type(client.accounts.get("account").extra, dict[str, object])
+    assert_type(http_error.fields, list[dict[str, object]])
     assert_type(http_error.status_code, int)
     assert_type(http_error.retry_after, float | None)
     assert_type(unknown.resource_id, str | None)
+    assert_type(unknown.entry_id, str | None)
     assert_type(response_error.entry_id, str | None)
+    assert_type(response_error.resource_id, str | None)
 """
 
 

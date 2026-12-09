@@ -1,7 +1,7 @@
 # Issue #32 acceptance handoff
 
 Branch: `qa/32-public-type-completeness`.
-Production baseline: `f92c343`; contract clarification: `54c4082`.
+Production baseline: `f92c343`; contract clarifications: `54c4082` and `acdfe20`.
 Changed paths: `tests/test_public_typing_acceptance.py` and this report only.
 Historical tests, SDK source, packaging and CI files are unchanged by this role.
 
@@ -41,5 +41,6 @@ Ruff check and formatting passed for the new test file. No whole-suite passing c
 
 - Tool discovery: `--pythonpath` alone in basedpyright 1.40.2's verifytypes path did not find the installed package. The test puts the test interpreter's bin directory first on PATH and verifies its resolved package root. QA/PM froze this in `54c4082`.
 - External completeness: the initial unscoped run reported 60.3% with external stdlib incompleteness propagating into SDK types. QA/PM explicitly requires `--ignoreexternal` in `54c4082`; the test asserts that flag's JSON state is true. SDK-owned ambiguity still produces the real red result above. The downstream smoke checks concrete SDK types independently.
+- Reviewer blocker resolved under QA/PM ruling `acdfe20`: the consumer now asserts `HTTPError.fields` is exactly `list[dict[str, object]]` and checks both `resource_id` and compatibility `entry_id` on each write error as `str | None`. Completeness alone would accept a complete but incorrect annotation on these repair targets. This extends the existing smoke case without new test functions. Targeted installed-original-wheel rerun remains **1 failed, 2 passed**; Ruff check and formatting pass.
 - No remaining contract gaps were identified. Annotation placement and exact diagnostic wording/order remain unspecified and unasserted.
 - Bans on arbitrary SDK suppression, replacement stubs, hidden symbols or unrelated runtime changes also need QA/PM diff review; finite consumer smoke checks cannot prove the absence of every possible workaround. Python 3.11–3.14 compatibility remains subject to existing validation/matrix checks. This author observed Python 3.12.16 only.
