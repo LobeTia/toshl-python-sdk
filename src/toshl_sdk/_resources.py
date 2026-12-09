@@ -2,13 +2,24 @@
 
 import builtins
 from collections.abc import Iterator, Sequence
-from typing import Generic, TypeVar, cast
+from typing import TYPE_CHECKING, Generic, TypeVar, cast
 from urllib.parse import quote
 
+from . import errors
 from ._models import Account, Category, Tag, _parse_model, _ResourceModel
 from ._pagination import Page, _check_max_pages, _Paginator
 from ._sync import SyncCheckpoint, SyncRun, _scope_of
 from ._transport import _Transport
+
+if TYPE_CHECKING:
+    from ._category_tag_writes import (
+        CategoryCreate,
+        CategoryCreated,
+        CategoryUpdate,
+        TagCreate,
+        TagCreated,
+        TagUpdate,
+    )
 
 _Model = TypeVar("_Model")
 
@@ -273,6 +284,63 @@ class _Categories(_ReadResource[Category]):
     def __init__(self, transport: _Transport) -> None:
         super().__init__(transport, "/categories", Category)
 
+    def create(self, request: "CategoryCreate") -> "CategoryCreated":
+        """Create a category; requires ``categories:rw``."""
+        from ._category_tag_writes import CategoryCreate, CategoryCreated, _created
+
+        if not isinstance(request, CategoryCreate):
+            raise TypeError("Expected a CategoryCreate request.")
+        response = self._transport.write("POST", self._path, request._wire(), None)
+        return CategoryCreated(
+            *_created(
+                response.status,
+                response.headers.get("Location"),
+                response.content,
+                "categories",
+                self._parse,
+            )
+        )
+
+    def update(self, request: "CategoryUpdate") -> Category | None:
+        """Full update; requires ``categories:rw``. Re-read after a conflict."""
+        from ._category_tag_writes import CategoryUpdate, _updated
+
+        if not isinstance(request, CategoryUpdate):
+            raise TypeError("Expected a CategoryUpdate request.")
+        response = self._transport.write(
+            "PUT",
+            self._path + "/" + _segment(request.id),
+            request._wire(),
+            None,
+            resource_id=request.id,
+        )
+        return _updated(response.status, request.id, response.content, self._parse)
+
+    def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
+        """Delete after a read; requires ``categories:rw`` and ``categories:r``.
+
+        Linked effects are undocumented and applied server-side, maybe
+        asynchronously. Explicit confirmation acknowledges these effects.
+        A change between the pre-read and DELETE remains a race.
+        """
+        from ._category_tag_writes import _eligible
+
+        if confirm_linked_effects is not True:
+            raise ValueError("Linked effects must be explicitly confirmed.")
+        record = self._get(id)
+        if record.id != id:
+            raise errors.ResponseDecodeError(
+                "Resource does not match request."
+            ) from None
+        _eligible(record)
+        self._transport.write(
+            "DELETE",
+            self._path + "/" + _segment(id),
+            None,
+            None,
+            resource_id=id,
+        )
+
     def get(self, id: str) -> Category:
         """Read one category; requires ``categories:r``. ID is a literal segment."""
         return self._get(id)
@@ -411,6 +479,63 @@ class _Categories(_ReadResource[Category]):
 class _Tags(_ReadResource[Tag]):
     def __init__(self, transport: _Transport) -> None:
         super().__init__(transport, "/tags", Tag)
+
+    def create(self, request: "TagCreate") -> "TagCreated":
+        """Create a tag; requires ``tags:rw``."""
+        from ._category_tag_writes import TagCreate, TagCreated, _created
+
+        if not isinstance(request, TagCreate):
+            raise TypeError("Expected a TagCreate request.")
+        response = self._transport.write("POST", self._path, request._wire(), None)
+        return TagCreated(
+            *_created(
+                response.status,
+                response.headers.get("Location"),
+                response.content,
+                "tags",
+                self._parse,
+            )
+        )
+
+    def update(self, request: "TagUpdate") -> Tag | None:
+        """Full update; requires ``tags:rw``. Re-read after a conflict."""
+        from ._category_tag_writes import TagUpdate, _updated
+
+        if not isinstance(request, TagUpdate):
+            raise TypeError("Expected a TagUpdate request.")
+        response = self._transport.write(
+            "PUT",
+            self._path + "/" + _segment(request.id),
+            request._wire(),
+            None,
+            resource_id=request.id,
+        )
+        return _updated(response.status, request.id, response.content, self._parse)
+
+    def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
+        """Delete after a read; requires ``tags:rw`` and ``tags:r``.
+
+        Linked effects are undocumented and applied server-side, maybe
+        asynchronously. Explicit confirmation acknowledges these effects.
+        A change between the pre-read and DELETE remains a race.
+        """
+        from ._category_tag_writes import _eligible
+
+        if confirm_linked_effects is not True:
+            raise ValueError("Linked effects must be explicitly confirmed.")
+        record = self._get(id)
+        if record.id != id:
+            raise errors.ResponseDecodeError(
+                "Resource does not match request."
+            ) from None
+        _eligible(record)
+        self._transport.write(
+            "DELETE",
+            self._path + "/" + _segment(id),
+            None,
+            None,
+            resource_id=id,
+        )
 
     def get(self, id: str) -> Tag:
         """Read one tag; requires ``tags:r``. ID is a literal segment."""

@@ -174,6 +174,8 @@ class _Transport:
         path: str,
         content: bytes | None,
         entry_id: str | None,
+        *,
+        resource_id: str | None = None,
     ) -> _Written:
         """Send one write request: never retried, never slept on.
 
@@ -182,7 +184,7 @@ class _Transport:
         any other transport failure raises ``WriteOutcomeUnknown``.
         """
         request = self._request(method, path, None, content)
-        response = self._send(request, (method, entry_id))
+        response = self._send(request, (method, entry_id, resource_id))
         try:
             self.rate_limit = _parse_rate_limit(response.headers)
             if not 200 <= response.status_code < 300:
@@ -213,7 +215,9 @@ class _Transport:
         )
 
     def _send(
-        self, request: httpx.Request, write: tuple[_WriteMethod, str | None] | None
+        self,
+        request: httpx.Request,
+        write: tuple[_WriteMethod, str | None, str | None] | None,
     ) -> httpx.Response:
         """Send once without redirects; ``write`` marks a non-idempotent call."""
         try:
@@ -222,13 +226,17 @@ class _Transport:
             if write is not None and not isinstance(
                 exc, (httpx.ConnectTimeout, httpx.PoolTimeout)
             ):
-                raise errors.WriteOutcomeUnknown(*write, transport_error=exc) from None
+                raise errors.WriteOutcomeUnknown(
+                    write[0], write[1], resource_id=write[2], transport_error=exc
+                ) from None
             raise errors.TimeoutError(
                 "Toshl request timed out.", transport_error=exc
             ) from None
         except httpx.RequestError as exc:
             if write is not None and not isinstance(exc, httpx.ConnectError):
-                raise errors.WriteOutcomeUnknown(*write, transport_error=exc) from None
+                raise errors.WriteOutcomeUnknown(
+                    write[0], write[1], resource_id=write[2], transport_error=exc
+                ) from None
             raise errors.ConnectionError(
                 "Toshl request failed.", transport_error=exc
             ) from None
@@ -236,4 +244,6 @@ class _Transport:
             # Raised while the exchange was under way, so a write may have landed.
             if write is None:
                 raise
-            raise errors.WriteOutcomeUnknown(*write, transport_error=exc) from None
+            raise errors.WriteOutcomeUnknown(
+                write[0], write[1], resource_id=write[2], transport_error=exc
+            ) from None

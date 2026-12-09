@@ -82,10 +82,21 @@ class WriteResponseError(ResponseDecodeError):
     contains response data.
     """
 
-    def __init__(self, status_code: int, entry_id: str | None = None) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        entry_id: str | None = None,
+        *,
+        resource_id: str | None = None,
+    ) -> None:
         self.status_code = status_code
         self.entry_id = entry_id
+        self.resource_id = entry_id if resource_id is None else resource_id
         super().__init__("Toshl write was applied but its response was unusable.")
+
+
+class UnsupportedResourceError(ToshlError):
+    """A resource cannot be updated or deleted safely; no write was sent."""
 
 
 class UnsupportedEntryError(ToshlError):
@@ -114,9 +125,11 @@ class WriteOutcomeUnknown(ToshlError):
         entry_id: str | None,
         *,
         transport_error: Exception,
+        resource_id: str | None = None,
     ) -> None:
         self.method = method
         self.entry_id = entry_id
+        self.resource_id = entry_id if resource_id is None else resource_id
         self.transport_error = transport_error
         super().__init__("Toshl write outcome is unknown; re-read before acting.")
 
@@ -166,8 +179,9 @@ class ValidationError(HTTPError):
 class ConflictError(HTTPError):
     """The request conflicted with server state (409).
 
-    After a conflicting entry write, re-read the entry, then rebuild the
-    request from the fresh read with ``EntryUpdate.from_entry``.
+    After a conflicting write, re-read the resource, then rebuild the request
+    with ``EntryUpdate.from_entry``, ``CategoryUpdate.from_category`` or
+    ``TagUpdate.from_tag``.
     """
 
 
@@ -178,6 +192,6 @@ class RateLimitError(HTTPError):
 class ServerError(HTTPError):
     """The API returned a server failure (5xx).
 
-    On a write (entry create, update or delete) a 5xx is not proof that
+    On a write (create, update or delete) a 5xx is not proof that
     nothing was applied: re-read before deciding whether to repeat it.
     """
