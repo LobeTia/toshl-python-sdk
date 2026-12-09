@@ -1,4 +1,4 @@
-"""Entry write models, validation and response parsing.
+"""Entry write models and validation; responses use _write_core.
 
 Amounts, descriptions, tags, IDs, dates, ``modified`` values and custom data
 never appear in a repr, str or exception message of anything here.
@@ -13,11 +13,10 @@ from decimal import Decimal
 from typing import Self
 
 from . import errors
-from ._entry_models import Entry, EntryRepeat, EntryTransaction, _parse_entry
-from ._json import _decode
+from ._entry_models import Entry, EntryRepeat, EntryTransaction
 from ._models import Currency
 from ._params import _segment, _sequence
-from ._write_core import _blank, _body, _custom, _location_id, _tree, _usable_id
+from ._write_core import _body, _custom, _tree
 
 _LIMIT = Decimal(10**15)
 _CURRENCY = re.compile(r"[A-Z0-9_]{2,10}")
@@ -552,39 +551,3 @@ class EntryUpdate:
 
     def _wire(self) -> bytes:
         return _body(self._fields)
-
-
-# Responses
-
-
-def _parse_created(status: int, location: str | None, content: bytes) -> EntryCreated:
-    located: str | None = None
-    if location is not None:
-        located = _location_id(location)
-        if located is None:
-            raise errors.WriteResponseError(status, None) from None
-    if _blank(content):
-        if located is None:
-            raise errors.WriteResponseError(status, None) from None
-        return EntryCreated(located, None)
-    try:
-        entry = _parse_entry(_decode(content))
-    except errors.ResponseDecodeError:
-        entry = None
-    if entry is None or not _usable_id(entry.id):
-        raise errors.WriteResponseError(status, None) from None
-    if located is not None and located != entry.id:
-        raise errors.WriteResponseError(status, None) from None
-    return EntryCreated(entry.id, entry)
-
-
-def _parse_updated(status: int, entry_id: str, content: bytes) -> Entry | None:
-    if _blank(content):
-        return None
-    try:
-        entry = _parse_entry(_decode(content))
-    except errors.ResponseDecodeError:
-        entry = None
-    if entry is None or entry.id != entry_id:
-        raise errors.WriteResponseError(status, entry_id) from None
-    return entry

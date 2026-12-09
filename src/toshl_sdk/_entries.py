@@ -10,8 +10,6 @@ from ._entry_writes import (
     EntryCreate,
     EntryCreated,
     EntryUpdate,
-    _parse_created,
-    _parse_updated,
     _scope,
 )
 from ._pagination import Page
@@ -19,6 +17,7 @@ from ._params import _put, _query, _sequence, _text
 from ._resources import _ReadBase, _ReadResource
 from ._sync import SyncCheckpoint, SyncRun
 from ._transport import _Transport, _WritePlan, _Written
+from ._write_core import _created, _updated
 
 
 def _day(value: datetime.date) -> str:
@@ -70,8 +69,14 @@ class _EntriesSpec(_ReadBase[Entry]):
         return _WritePlan("POST", self._path, request._wire(), None)
 
     def _create_result(self, written: _Written) -> EntryCreated:
-        return _parse_created(
-            written.status, written.headers.get("Location"), written.content
+        return EntryCreated(
+            *_created(
+                written.status,
+                written.headers.get("Location"),
+                written.content,
+                "entries",
+                _parse_entry,
+            )
         )
 
     def _update_plan(
@@ -112,7 +117,9 @@ class _EntriesSpec(_ReadBase[Entry]):
         )
 
     def _update_result(self, request: EntryUpdate, written: _Written) -> Entry | None:
-        return _parse_updated(written.status, request.id, written.content)
+        return _updated(
+            written.status, request.id, written.content, _parse_entry, entry=True
+        )
 
     def _delete_check(
         self, scope: str | None, confirm_linked_effects: bool
