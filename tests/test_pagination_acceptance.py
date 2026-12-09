@@ -18,6 +18,7 @@ from toshl_sdk import errors
 from _support import (
     drain,
     flat,
+    in_depth,
     no_sleep,
     shape,
 )
@@ -540,8 +541,17 @@ PARSE_CASES = {
 }
 
 
-@pytest.mark.parametrize("resource", NAMES)
-@pytest.mark.parametrize("case", sorted(PARSE_CASES))
+# Every case on tags (also the subject of test_properties.py's link property);
+# accounts and categories keep the cases that substitute their own path.
+@pytest.mark.parametrize(
+    "resource,case",
+    in_depth(
+        NAMES,
+        sorted(PARSE_CASES),
+        {"tags"},
+        ["separate-fields", "unsafe-non-next-relations"],
+    ),
+)
 @pytest.mark.parametrize("method", ["list_page", "iter_pages"])
 def test_link_relations(resource, case, method):
     fields, expected = PARSE_CASES[case]
@@ -580,8 +590,10 @@ def test_malformed_link_header_gives_no_relations_in_list_page(resource, case):
     assert len(wire.requests) == 1
 
 
-@pytest.mark.parametrize("resource", NAMES)
-@pytest.mark.parametrize("case", sorted(MALFORMED))
+@pytest.mark.parametrize(
+    "resource,case",
+    in_depth(NAMES, sorted(MALFORMED), {"tags"}, ["unterminated-quote"]),
+)
 @pytest.mark.parametrize("method", ITERATORS)
 def test_malformed_link_header_stops_iteration(resource, case, method):
     links = [sub(field, resource) for field in MALFORMED[case]]
@@ -649,8 +661,25 @@ INVALID_NEXT = (
 )
 
 
-@pytest.mark.parametrize("resource", NAMES)
-@pytest.mark.parametrize("name,target,reasons", INVALID_NEXT)
+# Every target on tags (with test_properties.py's origin properties); one per
+# defect group plus path cases on accounts and categories.
+INVALID_NEXT_SMOKE = [
+    case
+    for case in INVALID_NEXT
+    if case[0]
+    in {
+        "foreign-host",
+        "protocol-relative",
+        "sub-path",
+        "path-case",
+        "backslash-userinfo",
+        "letters",
+    }
+]
+INVALID_NEXT_ROWS = in_depth(NAMES, INVALID_NEXT, {"tags"}, INVALID_NEXT_SMOKE)
+
+
+@pytest.mark.parametrize("resource,name,target,reasons", INVALID_NEXT_ROWS)
 def test_invalid_next_is_none_in_list_page(resource, name, target, reasons):
     wire = Wire([ok("a", links=[rel(sub(target, resource))])])
     with make(wire) as client:
@@ -660,8 +689,7 @@ def test_invalid_next_is_none_in_list_page(resource, name, target, reasons):
     assert_on_origin(wire, resource)
 
 
-@pytest.mark.parametrize("resource", NAMES)
-@pytest.mark.parametrize("name,target,reasons", INVALID_NEXT)
+@pytest.mark.parametrize("resource,name,target,reasons", INVALID_NEXT_ROWS)
 @pytest.mark.parametrize("method", ITERATORS)
 @pytest.mark.parametrize("depth", [0, 1])
 def test_invalid_next_is_never_requested(
@@ -811,8 +839,20 @@ BAD_ARGS_BY_RESOURCE += [
 ]
 
 
-@pytest.mark.parametrize("resource,kwargs,exc", BAD_ARGS_BY_RESOURCE)
-@pytest.mark.parametrize("method", METHODS)
+# Shared arguments: every method on tags, list_page on accounts and categories.
+# Resource-specific arguments run on every method.
+BAD_ARG_ROWS = [
+    (resource, kwargs, exc, method)
+    for resource, kwargs, exc in BAD_ARGS_BY_RESOURCE
+    for method in METHODS
+    if resource == "tags"
+    or method == "list_page"
+    or (resource, kwargs, exc)
+    not in [(r, {k: v}, e) for r in NAMES for k, v, e in BAD_ARGS]
+]
+
+
+@pytest.mark.parametrize("resource,kwargs,exc,method", BAD_ARG_ROWS)
 def test_invalid_arguments_rejected_at_call_time(resource, kwargs, exc, method):
     wire = Wire([])
     with make(wire) as client, pytest.raises(exc):
@@ -820,20 +860,22 @@ def test_invalid_arguments_rejected_at_call_time(resource, kwargs, exc, method):
     assert wire.requests == []
 
 
-@pytest.mark.parametrize("resource", NAMES)
-@pytest.mark.parametrize("method", ITERATORS)
+MAX_PAGES_BAD = [
+    (True, TypeError),
+    (False, TypeError),
+    (1.0, TypeError),
+    ("2", TypeError),
+    (None, TypeError),
+    (0, ValueError),
+    (-1, ValueError),
+]
+
+
 @pytest.mark.parametrize(
-    "value,exc",
-    [
-        (True, TypeError),
-        (False, TypeError),
-        (1.0, TypeError),
-        ("2", TypeError),
-        (None, TypeError),
-        (0, ValueError),
-        (-1, ValueError),
-    ],
+    "resource,value,exc",
+    in_depth(NAMES, MAX_PAGES_BAD, {"tags"}, [MAX_PAGES_BAD[0], MAX_PAGES_BAD[5]]),
 )
+@pytest.mark.parametrize("method", ITERATORS)
 def test_max_pages_validated_at_call_time(resource, method, value, exc):
     wire = Wire([])
     with make(wire) as client, pytest.raises(exc):
@@ -1095,8 +1137,10 @@ MODIFIED = {
 VERBATIM = {"verbatim", "opaque", "zero", "iso"}
 
 
-@pytest.mark.parametrize("resource", NAMES)
-@pytest.mark.parametrize("case", sorted(MODIFIED))
+@pytest.mark.parametrize(
+    "resource,case",
+    in_depth(NAMES, sorted(MODIFIED), {"tags"}, ["verbatim", "two-different-fields"]),
+)
 @pytest.mark.parametrize("method", ["list_page", "iter_pages"])
 def test_toshl_modified(resource, case, method):
     headers, expected = MODIFIED[case]

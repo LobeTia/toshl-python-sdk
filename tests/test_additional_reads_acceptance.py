@@ -28,7 +28,9 @@ from _support import (
     assert_quiet,
     drain,
     ids,
+    in_depth,
     no_sleep,
+    one_per_key,
     query,
     rel,
     shape,
@@ -955,8 +957,15 @@ DATE_BOUNDS = [
 ]
 
 
-@pytest.mark.parametrize("endpoint", [*PAGED, "summary.get", "budgets.sync"])
-@pytest.mark.parametrize("start,end,wire_from,wire_to", DATE_BOUNDS)
+@pytest.mark.parametrize(
+    "endpoint,start,end,wire_from,wire_to",
+    in_depth(
+        [*PAGED, "summary.get", "budgets.sync"],
+        DATE_BOUNDS,
+        {"budgets.list", "history.list", "summary.get", "budgets.sync"},
+        DATE_BOUNDS[:1],
+    ),
+)
 def test_date_bounds_wire(endpoint, start, end, wire_from, wire_to):
     wire = Wire([reply(sample_any(endpoint))])
     with make(wire) as client:
@@ -1052,10 +1061,13 @@ BUDGET_BAD += [
         (" \t", ValueError),
     ]
 ]
+# The sequence validator is issue #5's (all seven entry keys in depth there).
+# Here every case runs on the first sequence key, a smoke set on the others.
+SEQUENCE_SMOKE = [("x", TypeError), ([1], TypeError), (["a,b"], ValueError)]
 BUDGET_BAD += [
     (key, value, exc)
     for key in ("tags", "categories", "accounts")
-    for value, exc in SEQUENCE_BAD
+    for value, exc in (SEQUENCE_BAD if key == "tags" else SEQUENCE_SMOKE)
 ]
 
 HISTORY_BAD = [("to_date", v, TypeError) for v in [*BAD_DATE_TYPES, None]]
@@ -1098,9 +1110,15 @@ SUMMARY_BAD += [
     ]
 ]
 SUMMARY_BAD += [
-    (key, value, exc) for key in SUMMARY_SEQUENCES for value, exc in SEQUENCE_BAD
+    (key, value, exc)
+    for key in SUMMARY_SEQUENCES
+    for value, exc in (
+        SEQUENCE_BAD if key == next(iter(SUMMARY_SEQUENCES)) else SEQUENCE_SMOKE
+    )
 ]
 
+# Each resource's list methods share one validator: every case on its list
+# method, one per key on the other three (iterators validate eagerly).
 BAD_CASES = [
     (endpoint, key, value, exc)
     for endpoint, table in (
@@ -1109,7 +1127,9 @@ BAD_CASES = [
         ("currencies.list", CURRENCY_BAD),
         ("summary.get", SUMMARY_BAD),
     )
-    for key, value, exc in table
+    for key, value, exc in (
+        table if split(endpoint)[1] in ("list", "get") else one_per_key(table)
+    )
 ]
 
 
@@ -1144,21 +1164,31 @@ def test_max_pages_validated_at_call_time(endpoint, value, exc):
     assert wire.requests == []
 
 
-@pytest.mark.parametrize("endpoint", ["budgets.get", *HISTORY])
+INVALID_IDS = [
+    (None, TypeError),
+    (1, TypeError),
+    (True, TypeError),
+    (b"x", TypeError),
+    (["x"], TypeError),
+    (FROM, TypeError),
+    ("", ValueError),
+    (" \t", ValueError),
+    (".", ValueError),
+    ("..", ValueError),
+]
+# Every id on budgets.get and history.list; the other history methods share
+# the path builder and run a smoke set (also for ODD_IDS below).
+ID_DEPTH = {"budgets.get", "history.list"}
+
+
 @pytest.mark.parametrize(
-    "identifier,exc",
-    [
-        (None, TypeError),
-        (1, TypeError),
-        (True, TypeError),
-        (b"x", TypeError),
-        (["x"], TypeError),
-        (FROM, TypeError),
-        ("", ValueError),
-        (" \t", ValueError),
-        (".", ValueError),
-        ("..", ValueError),
-    ],
+    "endpoint,identifier,exc",
+    in_depth(
+        ["budgets.get", *HISTORY],
+        INVALID_IDS,
+        ID_DEPTH,
+        [INVALID_IDS[0], INVALID_IDS[9]],
+    ),
 )
 def test_invalid_ids(endpoint, identifier, exc):
     key = "id" if endpoint == "budgets.get" else "budget_id"
@@ -1184,8 +1214,10 @@ ODD_IDS = [
 ]
 
 
-@pytest.mark.parametrize("endpoint", ["budgets.get", *HISTORY])
-@pytest.mark.parametrize("identifier", ODD_IDS)
+@pytest.mark.parametrize(
+    "endpoint,identifier",
+    in_depth(["budgets.get", *HISTORY], ODD_IDS, ID_DEPTH, ["a/b", "%2F"]),
+)
 def test_id_is_one_literal_path_segment(endpoint, identifier):
     key = "id" if endpoint == "budgets.get" else "budget_id"
     wire = Wire([reply(sample(endpoint))])
@@ -1527,13 +1559,56 @@ def hostile_targets(path):
             defect,
         ),
     ]
-    return cases
+    return [case for case in cases if case[0] not in GENERIC_TARGETS]
+
+
+# Path-independent targets: in depth in issue #4 (tags) and test_properties.py.
+# One per defect group stays above (foreign-host, protocol-relative,
+# userinfo-foreign, backslash-userinfo, letters, two-different).
+GENERIC_TARGETS = {
+    "host-suffix",
+    "host-trailing-dot",
+    "subdomain",
+    "ip-host",
+    "http",
+    "other-scheme",
+    "port",
+    "port-80",
+    "userinfo",
+    "user-only",
+    "fragment",
+    "space",
+    "leading-space",
+    "tab",
+    "control",
+    "backslash-path",
+    "backslash-host",
+    "missing",
+    "no-query",
+    "empty",
+    "negative",
+    "plus",
+    "decimal",
+    "hex",
+    "non-ascii-digit",
+    "two-equal",
+}
 
 
 HOSTILE_CASES = [
     (endpoint, name, links, reasons)
     for endpoint in PAGED_ITERATORS
     for name, links, reasons in hostile_targets(path_of(endpoint))
+]
+
+
+# Every target through iter_all per resource; iter_pages shares the iterator
+# and runs a smoke set.
+HOSTILE_CASES = [
+    case
+    for case in HOSTILE_CASES
+    if case[0].endswith("iter_all")
+    or case[1] in {"foreign-host", "path-case", "dup-effective-key"}
 ]
 
 
@@ -2517,8 +2592,10 @@ OPAQUE_DATES = [
 ]
 
 
-@pytest.mark.parametrize("site", BUDGET_CHECK_SITES)
-@pytest.mark.parametrize("text", OPAQUE_DATES)
+@pytest.mark.parametrize(
+    "site,text",
+    in_depth(BUDGET_CHECK_SITES, OPAQUE_DATES, {"budgets.get"}, ["", "2013-02-30"]),
+)
 def test_budget_dates_are_opaque_strings(site, text):
     obj = {
         "id": "x",
@@ -2564,8 +2641,10 @@ BUDGET_MONEY = [
 ]
 
 
-@pytest.mark.parametrize("site", BUDGET_CHECK_SITES)
-@pytest.mark.parametrize("text", AMOUNTS)
+@pytest.mark.parametrize(
+    "site,text",
+    in_depth(BUDGET_CHECK_SITES, AMOUNTS, {"budgets.list"}, ["1.10", "-0.0"]),
+)
 def test_exact_budget_amounts(site, text):
     fields = ",".join(f'"{key}":{text}' for key in BUDGET_MONEY)
     obj = '{"id":"x",%s,"currency":{"code":"EUR","rate":%s,"main_rate":%s}}' % (
@@ -2664,12 +2743,26 @@ def budget_malformed_body(site, obj):
     return json.dumps([{"id": "valid"}, obj, {"id": "after"}]).encode()
 
 
-@pytest.mark.parametrize(
-    "field,value",
-    BUDGET_MALFORMED,
-    ids=[f"{f}={v!r}" for f, v in BUDGET_MALFORMED],
+# One budget parser: every case on budgets.list, a smoke set on the other sites.
+BUDGET_MALFORMED_SMOKE = [
+    ("id", None),
+    ("limit", "1.23"),
+    ("currency", "x"),
+    ("rollover", 0),
+    ("recurrence.interval", 1.5),
+    ("!tags", [1]),
+]
+assert all(case in BUDGET_MALFORMED for case in BUDGET_MALFORMED_SMOKE)
+BUDGET_MALFORMED_ROWS = in_depth(
+    BUDGET_CHECK_SITES, BUDGET_MALFORMED, {"budgets.list"}, BUDGET_MALFORMED_SMOKE
 )
-@pytest.mark.parametrize("site", BUDGET_CHECK_SITES)
+
+
+@pytest.mark.parametrize(
+    "site,field,value",
+    BUDGET_MALFORMED_ROWS,
+    ids=[f"{s}-{f}={v!r}" for s, f, v in BUDGET_MALFORMED_ROWS],
+)
 def test_malformed_budget_rejects_whole_response_without_retry(site, field, value):
     obj = nest({"id": "x"}, field, value)
     wire = Wire(
@@ -2680,10 +2773,21 @@ def test_malformed_budget_rejects_whole_response_without_retry(site, field, valu
     assert len(wire.requests) == 1
 
 
-@pytest.mark.parametrize("site", BUDGET_CHECK_SITES)
-@pytest.mark.parametrize("token", INTEGER_TOKENS_BAD)
+BUDGET_INTEGER_CASES = [
+    (key, token)
+    for key in ["order", "recurrence.interval", "recurrence.iteration"]
+    for token in INTEGER_TOKENS_BAD
+]
+
+
 @pytest.mark.parametrize(
-    "key", ["order", "recurrence.interval", "recurrence.iteration"]
+    "site,key,token",
+    in_depth(
+        BUDGET_CHECK_SITES,
+        BUDGET_INTEGER_CASES,
+        {"budgets.get"},
+        [("order", "1.0"), ("recurrence.interval", "true")],
+    ),
 )
 def test_budget_integers_accept_only_integer_tokens(site, token, key):
     if key == "order":
@@ -2811,13 +2915,20 @@ HISTORY_MALFORMED += [("currency", v) for v in CURRENCY_OBJECT_BAD]
 HISTORY_MALFORMED += [("currency.rate", v) for v in MONEY_BAD]
 
 
-@pytest.mark.parametrize(
-    "field,value",
+HISTORY_MALFORMED_SMOKE = [("budget_id", 0), ("currency", "x"), ("currency.rate", "")]
+assert all(case in HISTORY_MALFORMED for case in HISTORY_MALFORMED_SMOKE)
+HISTORY_MALFORMED_ROWS = in_depth(
+    ["history.list", "history.list_page", "history.iter_all"],
     HISTORY_MALFORMED,
-    ids=[f"{f}={v!r}" for f, v in HISTORY_MALFORMED],
+    {"history.list"},
+    HISTORY_MALFORMED_SMOKE,
 )
+
+
 @pytest.mark.parametrize(
-    "endpoint", ["history.list", "history.list_page", "history.iter_all"]
+    "endpoint,field,value",
+    HISTORY_MALFORMED_ROWS,
+    ids=[f"{e}-{f}={v!r}" for e, f, v in HISTORY_MALFORMED_ROWS],
 )
 def test_malformed_history_rejects_whole_response(endpoint, field, value):
     obj = nest({}, field, value)
@@ -3091,10 +3202,18 @@ SHAPES_BAD = {
     "list": COMMON_BAD
     + [b"{}", b'{"id":"x"}', b"[null]", b"[1]", b"[[]]", b'["x"]', b"[{},null]"],
 }
+# The list shape check is shared: every case on budgets.list, history.list and
+# budgets.sync, two on the other list methods.
+SHAPE_FULL = {"budgets.get", "summary.get", "currencies.list"}
+SHAPE_FULL |= {"budgets.list", "history.list", "budgets.sync"}
 SHAPE_CASES = [
     (endpoint, content)
     for endpoint in [*READS, "budgets.sync"]
-    for content in SHAPES_BAD.get(endpoint, SHAPES_BAD["list"])
+    for content in (
+        SHAPES_BAD.get(endpoint, SHAPES_BAD["list"])
+        if endpoint in SHAPE_FULL
+        else [b"{}", b"[null]"]
+    )
 ]
 SHAPE_CASES += [
     (endpoint, b'[{"id":"ok"},{"name":"x"}]')
@@ -3156,21 +3275,24 @@ def test_403_raises_permission_denied_without_retry(endpoint):
     assert all(stream.closed for stream in wire.streams)
 
 
-@pytest.mark.parametrize("endpoint", CALLS)
+STATUS_CASES = [
+    (201, errors.ResponseDecodeError),
+    (204, errors.ResponseDecodeError),
+    (302, errors.HTTPError),
+    (304, errors.HTTPError),
+    (400, errors.ValidationError),
+    (401, errors.AuthenticationError),
+    (404, errors.NotFoundError),
+    (409, errors.ConflictError),
+    (418, errors.HTTPError),
+    (501, errors.ServerError),
+]
+
+
+# Issue #2's status grid: in full on budgets.list, a smoke pair elsewhere.
 @pytest.mark.parametrize(
-    "status,exception",
-    [
-        (201, errors.ResponseDecodeError),
-        (204, errors.ResponseDecodeError),
-        (302, errors.HTTPError),
-        (304, errors.HTTPError),
-        (400, errors.ValidationError),
-        (401, errors.AuthenticationError),
-        (404, errors.NotFoundError),
-        (409, errors.ConflictError),
-        (418, errors.HTTPError),
-        (501, errors.ServerError),
-    ],
+    "endpoint,status,exception",
+    in_depth(CALLS, STATUS_CASES, {"budgets.list"}, [STATUS_CASES[0], STATUS_CASES[6]]),
 )
 def test_status_errors_without_retry(endpoint, status, exception):
     content = json.dumps({"id": SECRET, "description": SECRET}).encode()
@@ -3196,9 +3318,12 @@ def test_status_errors_without_retry(endpoint, status, exception):
     assert len(wire.requests) == 1
 
 
-@pytest.mark.parametrize("endpoint", CALLS)
+RETRY_FAILURES = [429, 500, 502, 503, 504, httpx.ConnectError, httpx.ReadTimeout]
+
+
 @pytest.mark.parametrize(
-    "failure", [429, 500, 502, 503, 504, httpx.ConnectError, httpx.ReadTimeout]
+    "endpoint,failure",
+    in_depth(CALLS, RETRY_FAILURES, {"budgets.list"}, [503, httpx.ConnectError]),
 )
 def test_retries_resend_the_same_request(endpoint, failure):
     first = (
@@ -3622,8 +3747,9 @@ ID_LIST_VALUES = [[], ["b", "a", "b", ""], [" x ", "\t", ""]]
 ID_LIST_KEYS = ["tags", "categories", "accounts", "!tags", "!categories", "!accounts"]
 
 
-@pytest.mark.parametrize("site", BUDGET_SITES)
-@pytest.mark.parametrize("key", ID_LIST_KEYS)
+@pytest.mark.parametrize(
+    "site,key", in_depth(BUDGET_SITES, ID_LIST_KEYS, {"budgets.get"}, ["!tags"])
+)
 def test_budget_id_lists_keep_empty_strings_order_and_duplicates(site, key):
     for values in ID_LIST_VALUES:
         budget = budget_from(site, json.dumps({"id": "x", key: values}))
@@ -3735,11 +3861,16 @@ DATE_HEADER = "Wed, 21 Oct 2026 07:28:00 GMT"
 DATE_EPOCH = datetime.datetime(2026, 10, 21, 7, 28, tzinfo=datetime.timezone.utc)
 
 
-@pytest.mark.parametrize("endpoint", CALLS)
+# The header forms are test_properties.py's Retry-After properties; the 403
+# rule runs every form on budgets.get and one per endpoint elsewhere.
 @pytest.mark.parametrize(
-    "header,expected",
-    [("7", 7.0), ("0", 0.0), (DATE_HEADER, 10.0), ("soon", None)],
-    ids=["seconds", "zero", "http-date", "invalid"],
+    "endpoint,header,expected",
+    in_depth(
+        CALLS,
+        [("7", 7.0), ("0", 0.0), (DATE_HEADER, 10.0), ("soon", None)],
+        {"budgets.get"},
+        [("7", 7.0)],
+    ),
 )
 def test_403_retry_after_is_parsed_without_retry(endpoint, header, expected):
     policy = sdk.RetryPolicy(

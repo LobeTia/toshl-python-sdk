@@ -23,7 +23,9 @@ from _support import (
     drain,
     flat,
     ids,
+    in_depth,
     no_sleep,
+    one_per_key,
     query,
     rel,
     sdk_logs,
@@ -615,13 +617,26 @@ BAD_ARGS += [
     ]
 ]
 BAD_ARGS += [("search", v, TypeError) for v in (1, False, [], b"x")]
-BAD_ARGS += [(key, v, e) for key in SEQUENCES for v, e in SEQUENCE_BAD]
+# One sequence validator serves all seven keys: every case on accounts, a
+# smoke set on the other six.
+SEQUENCE_SMOKE = [("x", TypeError), ([1], TypeError), (["a,b"], ValueError)]
+BAD_ARGS += [
+    (key, v, e)
+    for key in SEQUENCES
+    for v, e in (SEQUENCE_BAD if key == "accounts" else SEQUENCE_SMOKE)
+]
+
+
+# Validation is shared by the list methods: every case on list, one per key on
+# the others (eager validation in the iterators stays checked for every key).
+BAD_ARG_ROWS = in_depth(LISTS, BAD_ARGS, {"list"}, one_per_key(BAD_ARGS))
 
 
 @pytest.mark.parametrize(
-    "key,value,exc", BAD_ARGS, ids=[f"{k}-{v!r}" for k, v, _ in BAD_ARGS]
+    "method,key,value,exc",
+    BAD_ARG_ROWS,
+    ids=[f"{m}-{k}-{v!r}" for m, k, v, _ in BAD_ARG_ROWS],
 )
-@pytest.mark.parametrize("method", LISTS)
 def test_invalid_arguments_rejected_at_call_time(method, key, value, exc):
     wire = Wire([])
     with make(wire) as client, pytest.raises(exc):
@@ -700,8 +715,11 @@ FIXED_MESSAGE_CASES = {
 }
 
 
-@pytest.mark.parametrize("case", sorted(FIXED_MESSAGE_CASES))
-@pytest.mark.parametrize("method", LISTS)
+# Messages come from the shared validator: every case on list, two elsewhere.
+@pytest.mark.parametrize(
+    "method,case",
+    in_depth(LISTS, sorted(FIXED_MESSAGE_CASES), {"list"}, ["order", "sequence-comma"]),
+)
 def test_validation_messages_are_fixed_text(case, method, caplog):
     caplog.set_level(logging.DEBUG)
     first, second, leaks = FIXED_MESSAGE_CASES[case]
@@ -995,6 +1013,29 @@ INVALID_NEXT = (
         ),
     ]
 )
+
+
+# The full set runs in issue #4 (tags) and test_properties.py. Here: one target
+# per defect group plus every /entries path and query-key case.
+ENTRY_NEXT_KEPT = {
+    "foreign-host",
+    "protocol-relative",
+    "userinfo-foreign",
+    "other-resource",
+    "sibling-relative",
+    "sub-path",
+    "trailing-slash",
+    "percent-encoded-path",
+    "encoded-slash",
+    "path-case",
+    "backslash-userinfo",
+    "letters",
+    "two-different",
+    "dup-key",
+    "dup-effective-key",
+    "distinct-next-pages",
+}
+INVALID_NEXT = [case for case in INVALID_NEXT if case[0] in ENTRY_NEXT_KEPT]
 
 
 @pytest.mark.parametrize(
@@ -1426,9 +1467,19 @@ NESTED_NULLABLE = {
 }
 
 
-@pytest.mark.parametrize("method", READS)
-@pytest.mark.parametrize("key", sorted(NESTED_NULLABLE))
-@pytest.mark.parametrize("style", ["empty", "null"])
+@pytest.mark.parametrize(
+    "method,key,style",
+    in_depth(
+        READS,
+        [
+            (key, style)
+            for key in sorted(NESTED_NULLABLE)
+            for style in ["empty", "null"]
+        ],
+        {"get"},
+        [("repeat", "null")],
+    ),
+)
 def test_nested_partial_objects_parse(method, key, style):
     model, fields = NESTED_NULLABLE[key]
     nested = dict.fromkeys(fields) if style == "null" else {}
@@ -1442,9 +1493,13 @@ def test_nested_partial_objects_parse(method, key, style):
     assert value.extra == {}
 
 
-@pytest.mark.parametrize("method", READS)
-@pytest.mark.parametrize("deleted", [True, False, 0, 1])
-@pytest.mark.parametrize("completed", [None, True, False, 0, 1])
+FLAG_CASES = [(d, c) for d in (True, False, 0, 1) for c in (None, True, False, 0, 1)]
+
+
+@pytest.mark.parametrize(
+    "method,deleted,completed",
+    in_depth(READS, FLAG_CASES, {"get"}, [(True, None), (1, 0)]),
+)
 def test_tombstones_and_legacy_integer_flags(method, deleted, completed):
     obj = {"id": "x", "deleted": deleted}
     if completed is not None:
@@ -1496,9 +1551,19 @@ def test_name_and_type_keys_go_to_extra(method):
 INTEGER_TOKENS_BAD = ["1.0", "1e2", "1E2", "1E+2", "-0.0", "0.5", "true", '"1"']
 
 
-@pytest.mark.parametrize("method", READS)
-@pytest.mark.parametrize("key", ["interval", "count", "iteration"])
-@pytest.mark.parametrize("token", INTEGER_TOKENS_BAD)
+INTEGER_TOKEN_CASES = [
+    (key, token)
+    for key in ["interval", "count", "iteration"]
+    for token in INTEGER_TOKENS_BAD
+]
+
+
+@pytest.mark.parametrize(
+    "method,key,token",
+    in_depth(
+        READS, INTEGER_TOKEN_CASES, {"get"}, [("interval", "1.0"), ("count", "true")]
+    ),
+)
 def test_integer_fields_accept_only_integer_tokens(method, key, token):
     obj = '{"id":"x","repeat":{"%s":%s}}' % (key, token)
     texts_ = (obj,) if method == "get" else ('{"id":"ok"}', obj)
@@ -1525,8 +1590,11 @@ AMOUNTS = [
 ]
 
 
-@pytest.mark.parametrize("method", READS)
-@pytest.mark.parametrize("text", AMOUNTS)
+# Every token on list_page (all five sites); entries.get amount and rate are the
+# test_properties.py decode property, the rest get a smoke pair.
+@pytest.mark.parametrize(
+    "method,text", in_depth(READS, AMOUNTS, {"list_page"}, ["1.10", "-0.0"])
+)
 def test_exact_signed_amounts_and_rates(method, text):
     obj = (
         '{"id":"x","amount":%s,"currency":{"code":"EUR","rate":%s,"main_rate":%s},'
@@ -1657,9 +1725,13 @@ def pick(entry, site):
     return getattr(entry.repeat, site.split(".")[1])
 
 
-@pytest.mark.parametrize("method", READS)
-@pytest.mark.parametrize("site", DATE_SITES)
-@pytest.mark.parametrize("text,expected", VALID_DATES)
+VALID_DATE_CASES = [(site, *case) for site in DATE_SITES for case in VALID_DATES]
+
+
+@pytest.mark.parametrize(
+    "method,site,text,expected",
+    in_depth(READS, VALID_DATE_CASES, {"get"}, VALID_DATE_CASES[:3]),
+)
 def test_strict_dates_valid(method, site, text, expected):
     wire = Wire([reply(body(method, place(site, text)))])
     with make(wire) as client:
@@ -1667,9 +1739,16 @@ def test_strict_dates_valid(method, site, text, expected):
     assert type(value) is datetime.date and value == expected
 
 
-@pytest.mark.parametrize("method", READS)
-@pytest.mark.parametrize("site", DATE_SITES)
-@pytest.mark.parametrize("value", INVALID_DATES, ids=repr)
+INVALID_DATE_CASES = [(site, value) for site in DATE_SITES for value in INVALID_DATES]
+INVALID_DATE_SMOKE = [("date", "2026-02-30"), ("repeat.end", ""), ("date", 20260101)]
+INVALID_DATE_ROWS = in_depth(READS, INVALID_DATE_CASES, {"get"}, INVALID_DATE_SMOKE)
+
+
+@pytest.mark.parametrize(
+    "method,site,value",
+    INVALID_DATE_ROWS,
+    ids=[f"{m}-{s}-{v!r}" for m, s, v in INVALID_DATE_ROWS],
+)
 def test_strict_dates_invalid(method, site, value):
     obj = place(site, value)
     objects = (obj,) if method == "get" else ({"id": "ok"}, obj)
@@ -1682,9 +1761,15 @@ def test_strict_dates_invalid(method, site, value):
 INTEGER_SITES = ["interval", "count", "iteration"]
 
 
-@pytest.mark.parametrize("method", READS)
-@pytest.mark.parametrize("key", INTEGER_SITES)
-@pytest.mark.parametrize("text", ["0", "-1", "100000000000000000000"])
+@pytest.mark.parametrize(
+    "method,key,text",
+    in_depth(
+        READS,
+        [(k, t) for k in INTEGER_SITES for t in ["0", "-1", "100000000000000000000"]],
+        {"get"},
+        [("count", "-1")],
+    ),
+)
 def test_integers_without_range_checks(method, key, text):
     obj = '{"id":"x","repeat":{"%s":%s}}' % (key, text)
     wire = Wire([reply(raw(method, obj))])
@@ -1762,10 +1847,25 @@ MALFORMED += [
 MALFORMED += [("import.pending", v) for v in (0, 1, "true", [], {})]
 
 
+# The parser is shared by every read: all cases on list_page (a malformed
+# element between valid ones), a smoke set on the other methods.
+MALFORMED_SMOKE = [
+    ("id", None),
+    ("amount", "1.23"),
+    ("currency", "x"),
+    ("tags", [1]),
+    ("repeat.interval", 1.5),
+    ("import.pending", 0),
+]
+assert all(case in MALFORMED for case in MALFORMED_SMOKE)
+MALFORMED_ROWS = in_depth(READS, MALFORMED, {"list_page"}, MALFORMED_SMOKE)
+
+
 @pytest.mark.parametrize(
-    "field,value", MALFORMED, ids=[f"{f}={v!r}" for f, v in MALFORMED]
+    "method,field,value",
+    MALFORMED_ROWS,
+    ids=[f"{m}-{f}={v!r}" for m, f, v in MALFORMED_ROWS],
 )
-@pytest.mark.parametrize("method", READS)
 def test_malformed_fields_reject_whole_response_without_retry(method, field, value):
     obj = bad(field, value)
     if method == "get":
@@ -1842,22 +1942,25 @@ def test_empty_list_and_order(method):
 # Errors, retries, rate limits
 
 
-@pytest.mark.parametrize("method", READS)
+STATUS_CASES = [
+    (201, errors.ResponseDecodeError),
+    (204, errors.ResponseDecodeError),
+    (302, errors.HTTPError),
+    (304, errors.HTTPError),
+    (400, errors.ValidationError),
+    (401, errors.AuthenticationError),
+    (403, errors.PermissionDeniedError),
+    (404, errors.NotFoundError),
+    (409, errors.ConflictError),
+    (418, errors.HTTPError),
+    (501, errors.ServerError),
+]
+
+
+# Status mapping is issue #2's grid: in full on get, a smoke pair elsewhere.
 @pytest.mark.parametrize(
-    "status,exception",
-    [
-        (201, errors.ResponseDecodeError),
-        (204, errors.ResponseDecodeError),
-        (302, errors.HTTPError),
-        (304, errors.HTTPError),
-        (400, errors.ValidationError),
-        (401, errors.AuthenticationError),
-        (403, errors.PermissionDeniedError),
-        (404, errors.NotFoundError),
-        (409, errors.ConflictError),
-        (418, errors.HTTPError),
-        (501, errors.ServerError),
-    ],
+    "method,status,exception",
+    in_depth(READS, STATUS_CASES, {"get"}, [STATUS_CASES[0], STATUS_CASES[7]]),
 )
 def test_status_errors_without_retry(method, status, exception):
     content = json.dumps(
@@ -1885,9 +1988,12 @@ def test_status_errors_without_retry(method, status, exception):
     assert len(wire.requests) == 1
 
 
-@pytest.mark.parametrize("method", READS)
+RETRY_FAILURES = [429, 500, 502, 503, 504, httpx.ConnectError, httpx.ReadTimeout]
+
+
 @pytest.mark.parametrize(
-    "failure", [429, 500, 502, 503, 504, httpx.ConnectError, httpx.ReadTimeout]
+    "method,failure",
+    in_depth(READS, RETRY_FAILURES, {"list_page"}, [503, httpx.ConnectError]),
 )
 def test_retries_resend_the_same_request(method, failure):
     first = (

@@ -12,6 +12,7 @@ from ._entry_writes import (
     EntryUpdate,
     _parse_created,
     _parse_updated,
+    _scope,
 )
 from ._pagination import Page
 from ._resources import _put, _query, _ReadResource, _segment, _sequence, _text
@@ -269,7 +270,7 @@ class _Entries(_ReadResource[Entry]):
         )
 
     def create(self, request: EntryCreate) -> EntryCreated:
-        """Create a plain entry; requires ``entries:rw``.
+        """Create an entry; requires ``entries:rw``.
 
         Sends exactly one POST and never retries or sleeps, whatever the
         ``RetryPolicy``. The ID comes from the ``Location`` header, which is
@@ -285,7 +286,14 @@ class _Entries(_ReadResource[Entry]):
             written.status, written.headers.get("Location"), written.content
         )
 
-    def update(self, request: EntryUpdate) -> Entry | None:
+    def update(
+        self,
+        request: EntryUpdate,
+        *,
+        scope: str | None = None,
+        delete_after_date: datetime.date | None = None,
+        delete_after_count: int | None = None,
+    ) -> Entry | None:
         """Replace an entry with a full PUT; requires ``entries:rw``.
 
         Build ``request`` with ``EntryUpdate.from_entry`` from a fresh read.
@@ -295,31 +303,95 @@ class _Entries(_ReadResource[Entry]):
         entry, then rebuild the request with ``EntryUpdate.from_entry``. A 5xx
         (``ServerError``) or ``WriteOutcomeUnknown`` is not proof that nothing
         was applied: re-read before repeating.
+
+        A repeating entry needs an explicit ``scope``, sent as the ``update``
+        parameter: ``"all"`` updates all entries in the repeat, ``"one"`` only
+        this entry and ``"tail"`` this entry and all following ones. The SDK
+        never relies on the server default (``all``). Toshl warns that when
+        ``update`` is used, all changes made on the entries will be lost.
+        ``delete_after_date`` or ``delete_after_count`` (at most one) delete
+        the entries in the repeat after that date or count; they need a
+        repeating entry and a ``scope``. A ``scope`` on an entry that does not
+        repeat, or a repeating entry without one, raises
+        ``UnsupportedEntryError`` and sends nothing. Updating a transfer makes
+        the server update its companion entry automatically; the SDK does not
+        read or change the companion.
         """
         if not isinstance(request, EntryUpdate):
             raise TypeError("update requires an EntryUpdate.")
+        checked = _scope(scope)
+        params: dict[str, str] = {}
+        if delete_after_date is not None and delete_after_count is not None:
+            raise ValueError("Give either delete_after_date or delete_after_count.")
+        if delete_after_date is not None:
+            params["delete_after_date"] = _day(delete_after_date)
+        elif delete_after_count is not None:
+            if isinstance(delete_after_count, bool) or not isinstance(
+                delete_after_count, int
+            ):
+                raise TypeError("delete_after_count must be an int.")
+            if delete_after_count < 1:
+                raise ValueError("delete_after_count must be at least 1.")
+            params["delete_after_count"] = str(delete_after_count)
+        if request._has_repeat() != (checked is not None):
+            raise errors.UnsupportedEntryError(
+                "A repeating entry needs a scope, and only it takes one."
+            ) from None
+        if params and checked is None:
+            raise errors.UnsupportedEntryError(
+                "delete_after needs a repeating entry and a scope."
+            ) from None
+        if checked is not None:
+            params["update"] = checked
         path = self._path + "/" + _segment(request.id)
-        written = self._transport.write("PUT", path, request._wire(), request.id)
+        written = self._transport.write(
+            "PUT", path, request._wire(), request.id, params=params
+        )
         return _parse_updated(written.status, request.id, written.content)
 
-    def delete(self, id: str) -> None:
-        """Delete a plain entry; requires ``entries:rw``.
+    def delete(
+        self,
+        id: str,
+        *,
+        scope: str | None = None,
+        confirm_linked_effects: bool = False,
+    ) -> None:
+        """Delete an entry; requires ``entries:rw``.
 
-        Reads the entry first, under the ``RetryPolicy``, and raises
-        ``UnsupportedEntryError`` without deleting when it has a repeat or is
-        a transfer. The DELETE itself is sent once and never retried. A change
-        between the read and the DELETE is a known residual race. A 5xx
-        (``ServerError``) or ``WriteOutcomeUnknown`` is not proof that nothing
-        was deleted: re-read before repeating.
+        Reads the entry first, under the ``RetryPolicy``. The DELETE itself is
+        sent once and never retried. A change between the read and the DELETE
+        is a known residual race. A 5xx (``ServerError``) or
+        ``WriteOutcomeUnknown`` is not proof that nothing was deleted: re-read
+        before repeating.
+
+        A repeating entry needs an explicit ``scope``, sent as the ``delete``
+        parameter: ``"all"`` deletes all entries in the repeat, ``"one"`` only
+        this entry and ``"tail"`` this entry and all following ones. The SDK
+        never relies on the server default (``all``). A ``scope`` on an entry
+        that does not repeat, or a repeating entry without one, raises
+        ``UnsupportedEntryError`` without deleting. Deleting one half of a
+        transfer has an undocumented effect on its companion, so it also
+        raises ``UnsupportedEntryError`` unless ``confirm_linked_effects`` is
+        True (ignored for other entries).
         """
+        checked = _scope(scope)
+        if not isinstance(confirm_linked_effects, bool):
+            raise TypeError("confirm_linked_effects must be a bool.")
         entry = self._get(id)
         if entry.id != id:
             raise errors.ResponseDecodeError("Entry does not match the request.")
-        if entry.repeat is not None or entry.transaction is not None:
+        if (entry.repeat is not None) != (checked is not None):
             raise errors.UnsupportedEntryError(
-                "Repeats and transfers are not supported."
+                "A repeating entry needs a scope, and only it takes one."
             ) from None
-        self._transport.write("DELETE", self._path + "/" + _segment(id), None, id)
+        if entry.transaction is not None and not confirm_linked_effects:
+            raise errors.UnsupportedEntryError(
+                "Deleting a transfer needs confirm_linked_effects=True."
+            ) from None
+        params = None if checked is None else {"delete": checked}
+        self._transport.write(
+            "DELETE", self._path + "/" + _segment(id), None, id, params=params
+        )
 
     def _params(
         self,

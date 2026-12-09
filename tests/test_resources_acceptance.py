@@ -13,12 +13,27 @@ import pytest
 import toshl_sdk as sdk
 from toshl_sdk import errors
 
+from _support import one_per_key
+
 RESOURCES = [
     ("accounts", "Account", 200),
     ("categories", "Category", 200),
     ("tags", "Tag", 50),
 ]
 READS = [(r, m) for r, _, _ in RESOURCES for m in ("list", "get")]
+
+
+def read_rows(cases, smoke, depth=(("tags", "list"),)):
+    """Shared grids (AGENTS.md "Test budget and depth"): every case on the reads
+    in ``depth``, only ``smoke`` on the others. Rows are (resource, method, *case).
+    """
+    return [
+        (resource, method, *(case if isinstance(case, tuple) else (case,)))
+        for resource, method in READS
+        for case in (cases if (resource, method) in depth else smoke)
+    ]
+
+
 TOKEN = "synthetic-private-token-issue3"
 SECRET = "synthetic-private-record-issue3"
 
@@ -246,7 +261,7 @@ BAD_RESOURCE += [
 BAD_RESOURCE += [
     ("tags", k, v, e)
     for k in ("categories", "used_with_tags", "used_with_categories")
-    for v, e in SEQUENCE_BAD
+    for v, e in (SEQUENCE_BAD if k == "categories" else SEQUENCE_BAD[::4])
 ]
 BAD_RESOURCE += [
     ("tags", "used_with_tags_min", v, e)
@@ -260,9 +275,15 @@ BAD_RESOURCE += [
 ]
 
 
+# Shared arguments: every case on tags, one per key on accounts and categories.
 @pytest.mark.parametrize(
     "resource,key,value,exc",
-    [(r, k, v, e) for r, _, _ in RESOURCES for k, v, e in BAD_COMMON] + BAD_RESOURCE,
+    [
+        (r, k, v, e)
+        for r, _, _ in RESOURCES
+        for k, v, e in (BAD_COMMON if r == "tags" else one_per_key(BAD_COMMON))
+    ]
+    + BAD_RESOURCE,
 )
 def test_invalid_query_rejected_before_io(resource, key, value, exc):
     wire = Wire([])
@@ -436,7 +457,12 @@ def test_list_order_duplicates_and_tombstones(resource, model, default):
 BAD_FIELDS = [("id", v) for v in (None, 1, False, [], {})]
 BAD_FIELDS += [(k, v) for k in ("name", "modified", "type") for v in (1, False, [], {})]
 BAD_FIELDS += [("deleted", v) for v in (0.0, 1.0, 2, -1, "false", [], {})]
-MODEL_BAD = [(r, k, v) for r, _, _ in RESOURCES for k, v in BAD_FIELDS]
+# Common fields: every case on tags, one per field on accounts and categories.
+MODEL_BAD = [
+    (r, k, v)
+    for r, _, _ in RESOURCES
+    for k, v in (BAD_FIELDS if r == "tags" else one_per_key(BAD_FIELDS))
+]
 MODEL_BAD += [("accounts", "status", v) for v in (1, True, [], {})]
 MODEL_BAD += [("tags", "category", v) for v in (1, True, [], {})]
 MODEL_BAD += [
@@ -459,8 +485,16 @@ MODEL_BAD += [
 ]
 
 
-@pytest.mark.parametrize("resource,key,value", MODEL_BAD)
-@pytest.mark.parametrize("method", ["get", "list"])
+# Every case through list (a malformed element after a valid one); get shares
+# the parser and runs one case per resource and field.
+MODEL_BAD_ROWS = [(*case, "list") for case in MODEL_BAD]
+MODEL_BAD_ROWS += [
+    (*case, "get")
+    for case in {(r, k): (r, k, v) for r, k, v in reversed(MODEL_BAD)}.values()
+]
+
+
+@pytest.mark.parametrize("resource,key,value,method", MODEL_BAD_ROWS)
 def test_malformed_known_fields_fail_whole_response_without_retry(
     resource, key, value, method
 ):
@@ -473,19 +507,21 @@ def test_malformed_known_fields_fail_whole_response_without_retry(
     assert SECRET not in repr(caught.value) + str(caught.value)
 
 
-@pytest.mark.parametrize("resource,method", READS)
+SHAPES_BAD = [
+    b"null",
+    b"42",
+    b'"secret"',
+    b"truncated{",
+    b'{"name":"missing-id"}',
+    b"[{},null]",
+    b"[1]",
+    b"",
+]
+
+
 @pytest.mark.parametrize(
-    "body",
-    [
-        b"null",
-        b"42",
-        b'"secret"',
-        b"truncated{",
-        b'{"name":"missing-id"}',
-        b"[{},null]",
-        b"[1]",
-        b"",
-    ],
+    "resource,method,body",
+    read_rows(SHAPES_BAD, [b"null", b"[1]"], depth=(("tags", "list"), ("tags", "get"))),
 )
 def test_invalid_shapes_json(resource, method, body):
     wire = Wire([reply(body)])
@@ -501,24 +537,27 @@ def test_wrong_container(resource, method):
         read(client, resource, method)
 
 
-@pytest.mark.parametrize("resource,method", READS)
+STATUS_CASES = [
+    (200, None),
+    (201, errors.ResponseDecodeError),
+    (204, errors.ResponseDecodeError),
+    (206, errors.ResponseDecodeError),
+    (301, errors.HTTPError),
+    (307, errors.HTTPError),
+    (400, errors.ValidationError),
+    (401, errors.AuthenticationError),
+    (403, errors.PermissionDeniedError),
+    (404, errors.NotFoundError),
+    (409, errors.ConflictError),
+    (418, errors.HTTPError),
+    (501, errors.ServerError),
+]
+
+
+# Issue #2's status grid: in full on tags.list, a smoke pair on the other reads.
 @pytest.mark.parametrize(
-    "status,exception",
-    [
-        (200, None),
-        (201, errors.ResponseDecodeError),
-        (204, errors.ResponseDecodeError),
-        (206, errors.ResponseDecodeError),
-        (301, errors.HTTPError),
-        (307, errors.HTTPError),
-        (400, errors.ValidationError),
-        (401, errors.AuthenticationError),
-        (403, errors.PermissionDeniedError),
-        (404, errors.NotFoundError),
-        (409, errors.ConflictError),
-        (418, errors.HTTPError),
-        (501, errors.ServerError),
-    ],
+    "resource,method,status,exception",
+    read_rows(STATUS_CASES, [STATUS_CASES[0], STATUS_CASES[9]]),
 )
 def test_status_errors_no_retry_and_rate_limit(resource, method, status, exception):
     payload = (
@@ -558,11 +597,17 @@ def test_status_errors_no_retry_and_rate_limit(resource, method, status, excepti
     assert len(wire.requests) == 1
 
 
-@pytest.mark.parametrize("resource,method", READS)
+RETRY_CASES = [
+    (failure, injected)
+    for failure in [429, 500, 502, 503, 504, httpx.ConnectError, httpx.ReadTimeout]
+    for injected in [False, True]
+]
+
+
 @pytest.mark.parametrize(
-    "failure", [429, 500, 502, 503, 504, httpx.ConnectError, httpx.ReadTimeout]
+    "resource,method,failure,injected",
+    read_rows(RETRY_CASES, [(503, False), (httpx.ConnectError, True)]),
 )
-@pytest.mark.parametrize("injected", [False, True])
 def test_retry_shared_transport(resource, method, failure, injected):
     first = (
         reply(b"{}", failure, {"Retry-After": "2", "X-RateLimit-Remaining": "0"})
