@@ -139,3 +139,101 @@ def test_checkpoint_with_one_bad_scope_member_is_rejected(scope):
 def test_checkpoint_with_one_bad_scalar_member_is_rejected(key):
     with pytest.raises(ValueError):
         sdk.SyncCheckpoint.from_json(json.dumps({**GOOD, key: 1}))
+
+
+# TEST-7: InvalidGrantError details, and a grant that dies after refreshes.
+
+CLIENT_ID = "synthetic-client-id-gaps"
+CLIENT_SECRET = "synthetic-client-secret-gaps"
+
+
+class OAuthWire(httpx.MockTransport):
+    """Token endpoint and API answered from separate scripts."""
+
+    def __init__(self, token, api):
+        self.token_script = list(token)
+        self.api_script = list(api)
+        self.token = []
+        self.api = []
+        super().__init__(self.handle)
+
+    def handle(self, request):
+        request.read()
+        if request.url.host == "toshl.com":
+            self.token.append(request)
+            status, body = self.token_script[len(self.token) - 1]
+        else:
+            self.api.append(request)
+            status, body = self.api_script[len(self.api) - 1]
+        return httpx.Response(status, content=body)
+
+
+def grant(number):
+    return 200, json.dumps(
+        {
+            "access_token": f"synthetic-access-{number}",
+            "token_type": "bearer",
+            "expires_in": 3600,
+            "refresh_token": f"synthetic-refresh-{number}",
+        }
+    ).encode()
+
+
+def dead(status=400):
+    return status, json.dumps({"error": "invalid_grant"}).encode()
+
+
+UNAUTHORIZED = (401, b'{"id":"error.unauthorized"}')
+PROFILE = (200, b'{"id":"person-1"}')
+
+
+def oauth_client(wire, updates):
+    token = sdk.OAuthToken(
+        access_token="synthetic-access-0",
+        refresh_token="synthetic-refresh-0",
+        expires_at=NOW - 1,
+    )
+    credentials = sdk.OAuthCredentials(
+        token=token,
+        client_id=CLIENT_ID,
+        client_secret=CLIENT_SECRET,
+        on_token_update=updates.append,
+    )
+    policy = sdk.RetryPolicy(max_retries=0, sleep=lambda _: None, clock=lambda: NOW)
+    return sdk.ToshlClient(oauth=credentials, transport=wire, retry=policy)
+
+
+@pytest.mark.parametrize("status", [400, 401])
+def test_invalid_grant_carries_status_and_error_code(status):
+    wire = OAuthWire([dead(status)], [])
+    with oauth_client(wire, []) as client:
+        with pytest.raises(errors.InvalidGrantError) as caught:
+            client.me.get()
+    assert caught.value.status_code == status
+    assert caught.value.error_code == "invalid_grant"
+    assert caught.value.transport_error is None
+    assert wire.api == []
+
+
+def test_grant_that_dies_after_two_refreshes_is_never_refreshed_again():
+    wire = OAuthWire(
+        [grant(1), grant(2), dead()],
+        [PROFILE, UNAUTHORIZED, PROFILE, UNAUTHORIZED, UNAUTHORIZED],
+    )
+    updates = []
+    with oauth_client(wire, updates) as client:
+        client.me.get()  # proactive refresh 1
+        client.me.get()  # 401, reactive refresh 2, replay
+        with pytest.raises(errors.InvalidGrantError) as first:
+            client.me.get()  # 401, refresh 3 answers invalid_grant
+        with pytest.raises(errors.InvalidGrantError) as second:
+            client.me.get()  # sent once more; its 401 needs no token request
+    assert [token.refresh_token for token in updates] == [
+        "synthetic-refresh-1",
+        "synthetic-refresh-2",
+    ]
+    assert len(wire.token) == 3
+    assert (first.value.status_code, first.value.error_code) == (400, "invalid_grant")
+    assert (second.value.status_code, second.value.error_code) == (400, "invalid_grant")
+    assert len(wire.api) == 5
+    assert wire.api[-1].headers["authorization"] == "Bearer synthetic-access-2"
