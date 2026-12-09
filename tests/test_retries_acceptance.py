@@ -642,6 +642,9 @@ INVALID_RETRY_AFTER = [
     "NaN",
     "Tue, 99 Nov 2023 22:13:27 GMT",
     "2023-11-14T22:13:27Z",
+    # RFC 850 dates are unparseable (tech-debt-1 TEST-4).
+    "Sunday, 06-Nov-94 08:49:37 GMT",
+    "Tuesday, 14-Nov-23 22:13:27 GMT",
 ]
 
 
