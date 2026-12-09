@@ -12,6 +12,7 @@ import datetime
 import inspect
 import json
 import re
+from collections.abc import Iterator
 
 import httpx
 import pytest
@@ -37,6 +38,30 @@ class LocalDate(datetime.date):
 
 class LocalDateTime(datetime.datetime):
     """A datetime subclass: rejected as a bound."""
+
+
+_ADDRESS = re.compile(r" at 0x[0-9a-fA-F]+")
+
+
+def safe_id(value):
+    """A stable test id: ASCII, printable, no backslash, no memory address.
+
+    pytest escapes control and non-ASCII characters with backslashes, and a
+    second collection in the same process (mutmut's stats run, then its clean
+    run) escapes them again; default reprs embed addresses that change per
+    process. Both break mutmut's test selection by id.
+    """
+    if isinstance(value, Iterator):
+        return type(value).__name__
+    if isinstance(value, bytes):
+        value = value.decode("latin-1")
+    text = _ADDRESS.sub("", value if isinstance(value, str) else repr(value))
+    return "".join(
+        char
+        if char.isascii() and char.isprintable() and char != "\\"
+        else f"U{ord(char):04X}"
+        for char in text
+    )
 
 
 def no_sleep(_):

@@ -220,20 +220,26 @@ BAD_COMMON += [
     ]
 ]
 BAD_COMMON += [("include_deleted", v, TypeError) for v in (0, 1, "true", [], {})]
-SEQUENCE_BAD = [
-    ("x", TypeError),
-    (b"x", TypeError),
-    (42, TypeError),
-    ({"a"}, TypeError),
-    ({"a": 1}, TypeError),
-    ([1], TypeError),
-    ([True], TypeError),
-    ([None], TypeError),
-    ([""], ValueError),
-    ([" \t"], ValueError),
-    (["a,b"], ValueError),
-]
-BAD_COMMON += [("ids", v, e) for v, e in SEQUENCE_BAD]
+
+
+def sequence_bad():
+    """Bad sequence arguments; a fresh list, so each row gets its own iterator."""
+    return [
+        ("x", TypeError),
+        (b"x", TypeError),
+        (42, TypeError),
+        ({"a"}, TypeError),
+        ({"a": 1}, TypeError),
+        ([1], TypeError),
+        ([True], TypeError),
+        ([None], TypeError),
+        ([""], ValueError),
+        ([" \t"], ValueError),
+        (["a,b"], ValueError),
+    ]
+
+
+BAD_COMMON += [("ids", v, e) for v, e in sequence_bad()]
 BAD_RESOURCE = [
     ("accounts", "status", v, e)
     for v, e in [
@@ -261,7 +267,7 @@ BAD_RESOURCE += [
 BAD_RESOURCE += [
     ("tags", k, v, e)
     for k in ("categories", "used_with_tags", "used_with_categories")
-    for v, e in (SEQUENCE_BAD if k == "categories" else SEQUENCE_BAD[::4])
+    for v, e in (sequence_bad() if k == "categories" else sequence_bad()[::4])
 ]
 BAD_RESOURCE += [
     ("tags", "used_with_tags_min", v, e)

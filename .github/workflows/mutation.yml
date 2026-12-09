@@ -37,7 +37,6 @@ jobs:
         # pytest-socket loaded explicitly, sockets disabled (see [tool.mutmut]).
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
-          PYTHONPATH: ${{ github.workspace }}/.github/mutation
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/venv/bin/mutmut" run --max-children "$(nproc)"

@@ -22,6 +22,7 @@ import toshl_sdk as sdk
 from toshl_sdk import errors
 
 from _support import (
+    safe_id,
     LocalDate,
     LocalDateTime,
     Num,

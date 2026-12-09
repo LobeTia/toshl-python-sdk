@@ -17,6 +17,7 @@ import toshl_sdk as sdk
 from toshl_sdk import errors
 
 from _support import (
+    safe_id,
     LocalDate,
     LocalDateTime,
     Stream,
@@ -545,27 +546,33 @@ BAD_DATES += [
     ("from_date", datetime.date(2026, 2, 1), ValueError),
     ("to_date", datetime.date(2025, 12, 31), ValueError),
 ]
-SEQUENCE_BAD = [
-    ("x", TypeError),
-    (b"x", TypeError),
-    (42, TypeError),
-    ({"a"}, TypeError),
-    (frozenset({"a"}), TypeError),
-    ({"a": 1}, TypeError),
-    ({"a": 1}.keys(), TypeError),
-    (iter(["a"]), TypeError),
-    ((value for value in ["a"]), TypeError),
-    ([1], TypeError),
-    ([True], TypeError),
-    ([None], TypeError),
-    ([b"x"], TypeError),
-    ([], ValueError),
-    ((), ValueError),
-    ([""], ValueError),
-    ([" \t"], ValueError),
-    (["a,b"], ValueError),
-    (["a", ","], ValueError),
-]
+
+
+def sequence_bad():
+    """Bad sequence arguments; a fresh list, so each row gets its own iterator."""
+    return [
+        ("x", TypeError),
+        (b"x", TypeError),
+        (42, TypeError),
+        ({"a"}, TypeError),
+        (frozenset({"a"}), TypeError),
+        ({"a": 1}, TypeError),
+        ({"a": 1}.keys(), TypeError),
+        (iter(["a"]), TypeError),
+        ((value for value in ["a"]), TypeError),
+        ([1], TypeError),
+        ([True], TypeError),
+        ([None], TypeError),
+        ([b"x"], TypeError),
+        ([], ValueError),
+        ((), ValueError),
+        ([""], ValueError),
+        ([" \t"], ValueError),
+        (["a,b"], ValueError),
+        (["a", ","], ValueError),
+    ]
+
+
 BAD_ARGS = list(BAD_DATES)
 BAD_ARGS += [
     (key, value, exc)
@@ -623,7 +630,7 @@ SEQUENCE_SMOKE = [("x", TypeError), ([1], TypeError), (["a,b"], ValueError)]
 BAD_ARGS += [
     (key, v, e)
     for key in SEQUENCES
-    for v, e in (SEQUENCE_BAD if key == "accounts" else SEQUENCE_SMOKE)
+    for v, e in (sequence_bad() if key == "accounts" else SEQUENCE_SMOKE)
 ]
 
 
@@ -635,7 +642,7 @@ BAD_ARG_ROWS = in_depth(LISTS, BAD_ARGS, {"list"}, one_per_key(BAD_ARGS))
 @pytest.mark.parametrize(
     "method,key,value,exc",
     BAD_ARG_ROWS,
-    ids=[f"{m}-{k}-{v!r}" for m, k, v, _ in BAD_ARG_ROWS],
+    ids=[safe_id(f"{m}-{k}-{v!r}") for m, k, v, _ in BAD_ARG_ROWS],
 )
 def test_invalid_arguments_rejected_at_call_time(method, key, value, exc):
     wire = Wire([])
@@ -1747,7 +1754,7 @@ INVALID_DATE_ROWS = in_depth(READS, INVALID_DATE_CASES, {"get"}, INVALID_DATE_SM
 @pytest.mark.parametrize(
     "method,site,value",
     INVALID_DATE_ROWS,
-    ids=[f"{m}-{s}-{v!r}" for m, s, v in INVALID_DATE_ROWS],
+    ids=[safe_id(f"{m}-{s}-{v!r}") for m, s, v in INVALID_DATE_ROWS],
 )
 def test_strict_dates_invalid(method, site, value):
     obj = place(site, value)

@@ -677,9 +677,12 @@ INVALID_NEXT_SMOKE = [
     }
 ]
 INVALID_NEXT_ROWS = in_depth(NAMES, INVALID_NEXT, {"tags"}, INVALID_NEXT_SMOKE)
+INVALID_NEXT_IDS = [f"{resource}-{name}" for resource, name, _, _ in INVALID_NEXT_ROWS]
 
 
-@pytest.mark.parametrize("resource,name,target,reasons", INVALID_NEXT_ROWS)
+@pytest.mark.parametrize(
+    "resource,name,target,reasons", INVALID_NEXT_ROWS, ids=INVALID_NEXT_IDS
+)
 def test_invalid_next_is_none_in_list_page(resource, name, target, reasons):
     wire = Wire([ok("a", links=[rel(sub(target, resource))])])
     with make(wire) as client:
@@ -689,7 +692,9 @@ def test_invalid_next_is_none_in_list_page(resource, name, target, reasons):
     assert_on_origin(wire, resource)
 
 
-@pytest.mark.parametrize("resource,name,target,reasons", INVALID_NEXT_ROWS)
+@pytest.mark.parametrize(
+    "resource,name,target,reasons", INVALID_NEXT_ROWS, ids=INVALID_NEXT_IDS
+)
 @pytest.mark.parametrize("method", ITERATORS)
 @pytest.mark.parametrize("depth", [0, 1])
 def test_invalid_next_is_never_requested(

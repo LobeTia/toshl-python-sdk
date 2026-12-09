@@ -22,6 +22,7 @@ import toshl_sdk as sdk
 from toshl_sdk import errors
 
 from _support import (
+    safe_id,
     LocalDate,
     LocalDateTime,
     Stream,
@@ -1000,26 +1001,32 @@ BAD_DATES += [
     ("from_date", datetime.date(2026, 2, 1), ValueError),
     ("to_date", datetime.date(2025, 12, 31), ValueError),
 ]
-SEQUENCE_BAD = [
-    ("x", TypeError),
-    (b"x", TypeError),
-    (42, TypeError),
-    ({"a"}, TypeError),
-    (frozenset({"a"}), TypeError),
-    ({"a": 1}, TypeError),
-    ({"a": 1}.keys(), TypeError),
-    (iter(["a"]), TypeError),
-    ([1], TypeError),
-    ([True], TypeError),
-    ([None], TypeError),
-    ([b"x"], TypeError),
-    ([], ValueError),
-    ((), ValueError),
-    ([""], ValueError),
-    ([" \t"], ValueError),
-    (["a,b"], ValueError),
-    (["a", ","], ValueError),
-]
+
+
+def sequence_bad():
+    """Bad sequence arguments; a fresh list, so each row gets its own iterator."""
+    return [
+        ("x", TypeError),
+        (b"x", TypeError),
+        (42, TypeError),
+        ({"a"}, TypeError),
+        (frozenset({"a"}), TypeError),
+        ({"a": 1}, TypeError),
+        ({"a": 1}.keys(), TypeError),
+        (iter(["a"]), TypeError),
+        ([1], TypeError),
+        ([True], TypeError),
+        ([None], TypeError),
+        ([b"x"], TypeError),
+        ([], ValueError),
+        ((), ValueError),
+        ([""], ValueError),
+        ([" \t"], ValueError),
+        (["a,b"], ValueError),
+        (["a", ","], ValueError),
+    ]
+
+
 PAGE_BAD = [
     (key, value, exc)
     for key in ("page", "per_page")
@@ -1067,7 +1074,7 @@ SEQUENCE_SMOKE = [("x", TypeError), ([1], TypeError), (["a,b"], ValueError)]
 BUDGET_BAD += [
     (key, value, exc)
     for key in ("tags", "categories", "accounts")
-    for value, exc in (SEQUENCE_BAD if key == "tags" else SEQUENCE_SMOKE)
+    for value, exc in (sequence_bad() if key == "tags" else SEQUENCE_SMOKE)
 ]
 
 HISTORY_BAD = [("to_date", v, TypeError) for v in [*BAD_DATE_TYPES, None]]
@@ -1076,7 +1083,7 @@ HISTORY_BAD += [("from_date", datetime.date(2026, 2, 1), ValueError)]
 HISTORY_BAD += PAGE_BAD
 
 CURRENCY_BAD = list(SINCE_BAD)
-CURRENCY_BAD += [("currencies", value, exc) for value, exc in SEQUENCE_BAD]
+CURRENCY_BAD += [("currencies", value, exc) for value, exc in sequence_bad()]
 CURRENCY_BAD += [
     ("types", value, exc)
     for value, exc in [
@@ -1113,7 +1120,7 @@ SUMMARY_BAD += [
     (key, value, exc)
     for key in SUMMARY_SEQUENCES
     for value, exc in (
-        SEQUENCE_BAD if key == next(iter(SUMMARY_SEQUENCES)) else SEQUENCE_SMOKE
+        sequence_bad() if key == next(iter(SUMMARY_SEQUENCES)) else SEQUENCE_SMOKE
     )
 ]
 
@@ -1136,7 +1143,7 @@ BAD_CASES = [
 @pytest.mark.parametrize(
     "endpoint,key,value,exc",
     BAD_CASES,
-    ids=[f"{e}-{k}-{v!r}" for e, k, v, _ in BAD_CASES],
+    ids=[safe_id(f"{e}-{k}-{v!r}") for e, k, v, _ in BAD_CASES],
 )
 def test_invalid_arguments_rejected_at_call_time(endpoint, key, value, exc):
     wire = Wire([])
