@@ -60,6 +60,8 @@ oauth = OAuthCredentials(
 client = ToshlClient(oauth=oauth)
 ```
 
+`ToshlClient` needs a plain function for `on_token_update`: it rejects an `async def` callback with TypeError. `AsyncToshlClient` accepts both and awaits an async one.
+
 With a refresh token and both client credentials, the client refreshes shortly before `expires_at` (`refresh_skew`, 60 seconds by default) and once after an API 401, then replays that request once. Only one refresh runs at a time per client. `errors.InvalidGrantError` means the grant is dead and the user must authorize again; other refresh failures raise `errors.TokenRefreshError`. A 401 carrying `X-Toshl-OTP` is a two-factor challenge and is never refreshed.
 
 Each method's docstring names the Toshl scope it needs, for example `entries:r` or `entries:rw`. The SDK does not check scopes locally.
@@ -150,6 +152,7 @@ Toshl documents no idempotency keys, and a field omitted from a PUT is unset on 
 - `errors.WriteOutcomeUnknown` means the request may have reached the server, for example when the connection dropped while reading the response. It is deliberately not a `ConnectionError` or `TimeoutError`. Re-read the record before you act; never resend blindly. A `ServerError` (5xx) on a write is not proof that nothing was applied either. `errors.ConnectionError` and `errors.TimeoutError` on a write mean the request was never sent.
 - `errors.WriteResponseError` means the write was applied but the response was unusable.
 - On `errors.ConflictError` (409), re-read the record and rebuild the update.
+- Account and budget updates send back fields as read that Toshl may treat as read-only or reject on update: for accounts `limit`, `order`, `count`, `goal`, `connection`, `settle` and `billing`; for budgets `order` and `recurrence`, also with `scope="one"`. This has not been checked against the live API. If an update fails with a validation error on one of these fields, re-read the record and open an issue rather than retrying.
 
 ## Pagination and incremental sync
 

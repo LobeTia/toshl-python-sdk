@@ -69,3 +69,11 @@ Access and refresh tokens, client secrets, Basic values and token response bodie
 - Whether token responses update `client.rate_limit`; token request `Accept` and `User-Agent`.
 - Toshl's real expired-token response, rotation and scope-mismatch status.
 - Async callbacks (#9).
+
+## Amendment (2026-12-09): synchronous callbacks only on ToshlClient
+
+Tech-debt finding DOC-1. A coroutine-function callback on `ToshlClient` used to be called and never awaited: a RuntimeWarning, and the refreshed token (possibly a rotated refresh token) never reached the caller. This replaces the "Async callbacks (#9)" entry under Unspecified for `ToshlClient`; `AsyncToshlClient` (#9) still awaits an awaitable result.
+
+- `ToshlClient` raises TypeError at construction, before any request, when `on_token_update` is a coroutine function (including a `functools.partial` of one, or an object whose `__call__` is one).
+- If a callback returns an awaitable at run time, `ToshlClient` closes it unawaited (when it has `close()`) and raises TypeError. This is a callback failure under "Concurrency and callback": the request is not sent or replayed, and the client keeps the new token. The error is unchained, names no token or secret, and nothing is logged or warned.
+- Tests: tests/test_sync_token_callback_acceptance.py.
