@@ -14,7 +14,7 @@ from ._budget_writes import BudgetCreate, BudgetCreated, BudgetUpdate, _scope
 from ._entries import _day, _filter
 from ._pagination import Page, _check_max_pages, _Paginator
 from ._params import _put, _query, _segment, _text
-from ._resources import _ReadBase, _ReadResource
+from ._resources import _confirm_linked_effects, _ReadBase, _ReadResource
 from ._sync import SyncCheckpoint, SyncRun
 from ._transport import _Transport, _WritePlan, _Written
 from ._write_core import _created, _updated
@@ -87,8 +87,7 @@ class _BudgetsSpec(_ReadBase[Budget]):
         return _updated(response.status, request.id, response.content, self._parse)
 
     def _delete_plan(self, id: str, confirm_linked_effects: bool) -> _WritePlan:
-        if confirm_linked_effects is not True:
-            raise ValueError("Linked effects must be explicitly confirmed.")
+        _confirm_linked_effects(confirm_linked_effects)
         return _WritePlan("DELETE", self._member(id), None, None, resource_id=id)
 
     def _params(

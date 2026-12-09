@@ -108,6 +108,11 @@ class _ReadResource(_ReadBase[_Model]):
 
 
 def _confirm_linked_effects(confirm: object) -> None:
+    """Strict deletes (accounts, categories, tags, budgets) need exactly True.
+
+    Entries differ on purpose: ``confirm_linked_effects`` there is an optional
+    bool, required only for half of a transfer (``_EntriesSpec._delete_plan``).
+    """
     if confirm is not True:
         raise ValueError("Linked effects must be explicitly confirmed.")
 

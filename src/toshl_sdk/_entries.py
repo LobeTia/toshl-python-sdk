@@ -124,7 +124,12 @@ class _EntriesSpec(_ReadBase[Entry]):
     def _delete_check(
         self, scope: str | None, confirm_linked_effects: bool
     ) -> str | None:
-        """Validate a delete before its pre-read; returns the checked scope."""
+        """Validate a delete before its pre-read; returns the checked scope.
+
+        Unlike the strict deletes (``_confirm_linked_effects``), an entry delete
+        takes any bool here: confirmation is required only once the pre-read
+        shows a transfer, in ``_delete_plan``.
+        """
         checked = _scope(scope)
         if not isinstance(confirm_linked_effects, bool):
             raise TypeError("confirm_linked_effects must be a bool.")
