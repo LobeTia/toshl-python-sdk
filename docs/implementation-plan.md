@@ -4,7 +4,7 @@ Build a small, typed SDK for reliable access to Toshl financial data. The reposi
 
 ## Scope and proposed interface
 
-Repository name: `toshl-python-sdk`. Proposed distribution name: `toshl-python-sdk`; import name: `toshl_sdk`. Public package-name availability is not reserved. Target Python 3.11 and newer, with the supported interpreter matrix confirmed in milestone 1.
+Repository name: `toshl-python-sdk`. Proposed distribution name: `toshl-python-sdk`; import name: `toshl_sdk`. On 2026-12-09 the name was unused on PyPI and TestPyPI (the JSON API returned 404 for both). PyPI has no reservation without an upload, so the name stays unclaimed until the first authorized release ([release policy](release-policy.md)). Target Python 3.11 and newer, with the supported interpreter matrix confirmed in milestone 1.
 
 The first release reads profile, account, category, tag, and entry data using a personal access token. It includes errors, pagination, and financial types. Writes, OAuth lifecycle management, async, and broader endpoints follow later.
 

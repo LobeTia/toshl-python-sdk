@@ -25,3 +25,4 @@ build/
 
 # Local Claude Code instructions
 CLAUDE.local.md
+mutants/

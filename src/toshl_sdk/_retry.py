@@ -1,12 +1,13 @@
 """Retry policy, Retry-After parsing and backoff computation."""
 
+import asyncio
 import math
 import numbers
 import random
 import re
 import time
 from calendar import monthrange, timegm
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 _RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
@@ -58,7 +59,8 @@ def _check_duration(name: str, value: object) -> None:
 class RetryPolicy:
     """Bounded retries for idempotent reads.
 
-    ``max_retries=0`` makes exactly one request per call. ``sleep``, ``clock``
+    ``max_retries=0`` makes exactly one request per call. ``sleep`` (used by
+    ``ToshlClient``), ``async_sleep`` (used by ``AsyncToshlClient``), ``clock``
     (epoch seconds) and ``jitter`` (a value in [0, 1]) are injectable.
     """
 
@@ -67,6 +69,7 @@ class RetryPolicy:
     max_backoff: float = 8.0
     wait_budget: float = 30.0
     sleep: Callable[[float], None] = time.sleep
+    async_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     clock: Callable[[], float] = time.time
     jitter: Callable[[], float] = random.random
 
@@ -78,7 +81,7 @@ class RetryPolicy:
         _check_duration("initial_backoff", self.initial_backoff)
         _check_duration("max_backoff", self.max_backoff)
         _check_duration("wait_budget", self.wait_budget)
-        for name in ("sleep", "clock", "jitter"):
+        for name in ("sleep", "async_sleep", "clock", "jitter"):
             if not callable(getattr(self, name)):
                 raise TypeError(f"{name} must be callable.")
 

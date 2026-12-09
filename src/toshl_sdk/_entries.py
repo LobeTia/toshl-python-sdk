@@ -12,11 +12,19 @@ from ._entry_writes import (
     EntryUpdate,
     _parse_created,
     _parse_updated,
+    _scope,
 )
 from ._pagination import Page
-from ._resources import _put, _query, _ReadResource, _segment, _sequence, _text
+from ._resources import (
+    _put,
+    _query,
+    _ReadBase,
+    _ReadResource,
+    _sequence,
+    _text,
+)
 from ._sync import SyncCheckpoint, SyncRun
-from ._transport import _Transport
+from ._transport import _Transport, _WritePlan, _Written
 
 
 def _day(value: datetime.date) -> str:
@@ -32,14 +40,167 @@ def _filter(value: Sequence[str] | None) -> str | None:
     return text
 
 
-class _Entries(_ReadResource[Entry]):
+class _EntriesSpec(_ReadBase[Entry]):
+    """Entry queries and writes without I/O; the client classes add the sends."""
+
+    def _parse(self, data: object) -> Entry:
+        return _parse_entry(data)
+
+    def _sync_params(
+        self, *, from_date: datetime.date, to_date: datetime.date, per_page: int
+    ) -> dict[str, str]:
+        return self._params(
+            from_date=from_date,
+            to_date=to_date,
+            page=0,
+            per_page=per_page,
+            since=None,
+            include_deleted=True,
+            type=None,
+            accounts=None,
+            categories=None,
+            tags=None,
+            locations=None,
+            exclude_categories=None,
+            exclude_tags=None,
+            exclude_locations=None,
+            repeat=None,
+            parent=None,
+            search=None,
+            expand=None,
+        )
+
+    def _create_plan(self, request: EntryCreate) -> _WritePlan:
+        if not isinstance(request, EntryCreate):
+            raise TypeError("create requires an EntryCreate.")
+        return _WritePlan("POST", self._path, request._wire(), None)
+
+    def _create_result(self, written: _Written) -> EntryCreated:
+        return _parse_created(
+            written.status, written.headers.get("Location"), written.content
+        )
+
+    def _update_plan(
+        self,
+        request: EntryUpdate,
+        scope: str | None,
+        delete_after_date: datetime.date | None,
+        delete_after_count: int | None,
+    ) -> _WritePlan:
+        if not isinstance(request, EntryUpdate):
+            raise TypeError("update requires an EntryUpdate.")
+        checked = _scope(scope)
+        params: dict[str, str] = {}
+        if delete_after_date is not None and delete_after_count is not None:
+            raise ValueError("Give either delete_after_date or delete_after_count.")
+        if delete_after_date is not None:
+            params["delete_after_date"] = _day(delete_after_date)
+        elif delete_after_count is not None:
+            if isinstance(delete_after_count, bool) or not isinstance(
+                delete_after_count, int
+            ):
+                raise TypeError("delete_after_count must be an int.")
+            if delete_after_count < 1:
+                raise ValueError("delete_after_count must be at least 1.")
+            params["delete_after_count"] = str(delete_after_count)
+        if request._has_repeat() != (checked is not None):
+            raise errors.UnsupportedEntryError(
+                "A repeating entry needs a scope, and only it takes one."
+            ) from None
+        if params and checked is None:
+            raise errors.UnsupportedEntryError(
+                "delete_after needs a repeating entry and a scope."
+            ) from None
+        if checked is not None:
+            params["update"] = checked
+        return _WritePlan(
+            "PUT", self._member(request.id), request._wire(), request.id, params=params
+        )
+
+    def _update_result(self, request: EntryUpdate, written: _Written) -> Entry | None:
+        return _parse_updated(written.status, request.id, written.content)
+
+    def _delete_check(
+        self, scope: str | None, confirm_linked_effects: bool
+    ) -> str | None:
+        """Validate a delete before its pre-read; returns the checked scope."""
+        checked = _scope(scope)
+        if not isinstance(confirm_linked_effects, bool):
+            raise TypeError("confirm_linked_effects must be a bool.")
+        return checked
+
+    def _delete_plan(
+        self, entry: Entry, id: str, checked: str | None, confirm_linked_effects: bool
+    ) -> _WritePlan:
+        if entry.id != id:
+            raise errors.ResponseDecodeError("Entry does not match the request.")
+        if (entry.repeat is not None) != (checked is not None):
+            raise errors.UnsupportedEntryError(
+                "A repeating entry needs a scope, and only it takes one."
+            ) from None
+        if entry.transaction is not None and not confirm_linked_effects:
+            raise errors.UnsupportedEntryError(
+                "Deleting a transfer needs confirm_linked_effects=True."
+            ) from None
+        params = None if checked is None else {"delete": checked}
+        return _WritePlan("DELETE", self._member(id), None, id, params=params)
+
+    def _params(
+        self,
+        *,
+        from_date: datetime.date,
+        to_date: datetime.date,
+        page: int,
+        per_page: int,
+        since: str | None,
+        include_deleted: bool | None,
+        type: str | None,
+        accounts: Sequence[str] | None,
+        categories: Sequence[str] | None,
+        tags: Sequence[str] | None,
+        locations: Sequence[str] | None,
+        exclude_categories: Sequence[str] | None,
+        exclude_tags: Sequence[str] | None,
+        exclude_locations: Sequence[str] | None,
+        repeat: str | None,
+        parent: str | None,
+        search: str | None,
+        expand: bool | None,
+    ) -> dict[str, str]:
+        start = _day(from_date)
+        end = _day(to_date)
+        if from_date > to_date:
+            raise ValueError("from_date must not be after to_date.")
+        params = _query(page, per_page, since, include_deleted, None)
+        params["from"] = start
+        params["to"] = end
+        _put(
+            params,
+            "type",
+            _text(type, choices=("expense", "income", "transaction")),
+        )
+        _put(params, "accounts", _filter(accounts))
+        _put(params, "categories", _filter(categories))
+        _put(params, "tags", _filter(tags))
+        _put(params, "locations", _filter(locations))
+        _put(params, "!categories", _filter(exclude_categories))
+        _put(params, "!tags", _filter(exclude_tags))
+        _put(params, "!locations", _filter(exclude_locations))
+        _put(params, "repeat", _text(repeat, nonblank=True))
+        _put(params, "parent", _text(parent, nonblank=True))
+        _put(params, "search", _text(search))
+        if expand is not None:
+            if not isinstance(expand, bool):
+                raise TypeError("expand requires a boolean.")
+            params["expand"] = "true" if expand else "false"
+        return params
+
+
+class _Entries(_EntriesSpec, _ReadResource[Entry]):
     """Entries; every read requires Toshl permission ``entries:r``."""
 
     def __init__(self, transport: _Transport) -> None:
         super().__init__(transport, "/entries", Entry)
-
-    def _parse(self, data: object) -> Entry:
-        return _parse_entry(data)
 
     def get(self, id: str) -> Entry:
         """Read one entry; requires ``entries:r``. ID is a literal segment."""
@@ -244,32 +405,13 @@ class _Entries(_ReadResource[Entry]):
     ) -> SyncRun[Entry]:
         """Incremental read of changed and deleted entries; needs ``entries:r``."""
         return self._sync(
-            self._params(
-                from_date=from_date,
-                to_date=to_date,
-                page=0,
-                per_page=per_page,
-                since=None,
-                include_deleted=True,
-                type=None,
-                accounts=None,
-                categories=None,
-                tags=None,
-                locations=None,
-                exclude_categories=None,
-                exclude_tags=None,
-                exclude_locations=None,
-                repeat=None,
-                parent=None,
-                search=None,
-                expand=None,
-            ),
+            self._sync_params(from_date=from_date, to_date=to_date, per_page=per_page),
             checkpoint,
             max_pages,
         )
 
     def create(self, request: EntryCreate) -> EntryCreated:
-        """Create a plain entry; requires ``entries:rw``.
+        """Create an entry; requires ``entries:rw``.
 
         Sends exactly one POST and never retries or sleeps, whatever the
         ``RetryPolicy``. The ID comes from the ``Location`` header, which is
@@ -278,14 +420,16 @@ class _Entries(_ReadResource[Entry]):
         re-read before repeating. A 2xx with an unusable response raises
         ``WriteResponseError``: the entry was created.
         """
-        if not isinstance(request, EntryCreate):
-            raise TypeError("create requires an EntryCreate.")
-        written = self._transport.write("POST", self._path, request._wire(), None)
-        return _parse_created(
-            written.status, written.headers.get("Location"), written.content
-        )
+        return self._create_result(self._transport.write(self._create_plan(request)))
 
-    def update(self, request: EntryUpdate) -> Entry | None:
+    def update(
+        self,
+        request: EntryUpdate,
+        *,
+        scope: str | None = None,
+        delete_after_date: datetime.date | None = None,
+        delete_after_count: int | None = None,
+    ) -> Entry | None:
         """Replace an entry with a full PUT; requires ``entries:rw``.
 
         Build ``request`` with ``EntryUpdate.from_entry`` from a fresh read.
@@ -295,78 +439,49 @@ class _Entries(_ReadResource[Entry]):
         entry, then rebuild the request with ``EntryUpdate.from_entry``. A 5xx
         (``ServerError``) or ``WriteOutcomeUnknown`` is not proof that nothing
         was applied: re-read before repeating.
+
+        A repeating entry needs an explicit ``scope``, sent as the ``update``
+        parameter: ``"all"`` updates all entries in the repeat, ``"one"`` only
+        this entry and ``"tail"`` this entry and all following ones. The SDK
+        never relies on the server default (``all``). Toshl warns that when
+        ``update`` is used, all changes made on the entries will be lost.
+        ``delete_after_date`` or ``delete_after_count`` (at most one) delete
+        the entries in the repeat after that date or count; they need a
+        repeating entry and a ``scope``. A ``scope`` on an entry that does not
+        repeat, or a repeating entry without one, raises
+        ``UnsupportedEntryError`` and sends nothing. Updating a transfer makes
+        the server update its companion entry automatically; the SDK does not
+        read or change the companion.
         """
-        if not isinstance(request, EntryUpdate):
-            raise TypeError("update requires an EntryUpdate.")
-        path = self._path + "/" + _segment(request.id)
-        written = self._transport.write("PUT", path, request._wire(), request.id)
-        return _parse_updated(written.status, request.id, written.content)
+        plan = self._update_plan(request, scope, delete_after_date, delete_after_count)
+        return self._update_result(request, self._transport.write(plan))
 
-    def delete(self, id: str) -> None:
-        """Delete a plain entry; requires ``entries:rw``.
-
-        Reads the entry first, under the ``RetryPolicy``, and raises
-        ``UnsupportedEntryError`` without deleting when it has a repeat or is
-        a transfer. The DELETE itself is sent once and never retried. A change
-        between the read and the DELETE is a known residual race. A 5xx
-        (``ServerError``) or ``WriteOutcomeUnknown`` is not proof that nothing
-        was deleted: re-read before repeating.
-        """
-        entry = self._get(id)
-        if entry.id != id:
-            raise errors.ResponseDecodeError("Entry does not match the request.")
-        if entry.repeat is not None or entry.transaction is not None:
-            raise errors.UnsupportedEntryError(
-                "Repeats and transfers are not supported."
-            ) from None
-        self._transport.write("DELETE", self._path + "/" + _segment(id), None, id)
-
-    def _params(
+    def delete(
         self,
+        id: str,
         *,
-        from_date: datetime.date,
-        to_date: datetime.date,
-        page: int,
-        per_page: int,
-        since: str | None,
-        include_deleted: bool | None,
-        type: str | None,
-        accounts: Sequence[str] | None,
-        categories: Sequence[str] | None,
-        tags: Sequence[str] | None,
-        locations: Sequence[str] | None,
-        exclude_categories: Sequence[str] | None,
-        exclude_tags: Sequence[str] | None,
-        exclude_locations: Sequence[str] | None,
-        repeat: str | None,
-        parent: str | None,
-        search: str | None,
-        expand: bool | None,
-    ) -> dict[str, str]:
-        start = _day(from_date)
-        end = _day(to_date)
-        if from_date > to_date:
-            raise ValueError("from_date must not be after to_date.")
-        params = _query(page, per_page, since, include_deleted, None)
-        params["from"] = start
-        params["to"] = end
-        _put(
-            params,
-            "type",
-            _text(type, choices=("expense", "income", "transaction")),
-        )
-        _put(params, "accounts", _filter(accounts))
-        _put(params, "categories", _filter(categories))
-        _put(params, "tags", _filter(tags))
-        _put(params, "locations", _filter(locations))
-        _put(params, "!categories", _filter(exclude_categories))
-        _put(params, "!tags", _filter(exclude_tags))
-        _put(params, "!locations", _filter(exclude_locations))
-        _put(params, "repeat", _text(repeat, nonblank=True))
-        _put(params, "parent", _text(parent, nonblank=True))
-        _put(params, "search", _text(search))
-        if expand is not None:
-            if not isinstance(expand, bool):
-                raise TypeError("expand requires a boolean.")
-            params["expand"] = "true" if expand else "false"
-        return params
+        scope: str | None = None,
+        confirm_linked_effects: bool = False,
+    ) -> None:
+        """Delete an entry; requires ``entries:rw``.
+
+        Reads the entry first, under the ``RetryPolicy``. The DELETE itself is
+        sent once and never retried. A change between the read and the DELETE
+        is a known residual race. A 5xx (``ServerError``) or
+        ``WriteOutcomeUnknown`` is not proof that nothing was deleted: re-read
+        before repeating.
+
+        A repeating entry needs an explicit ``scope``, sent as the ``delete``
+        parameter: ``"all"`` deletes all entries in the repeat, ``"one"`` only
+        this entry and ``"tail"`` this entry and all following ones. The SDK
+        never relies on the server default (``all``). A ``scope`` on an entry
+        that does not repeat, or a repeating entry without one, raises
+        ``UnsupportedEntryError`` without deleting. Deleting one half of a
+        transfer has an undocumented effect on its companion, so it also
+        raises ``UnsupportedEntryError`` unless ``confirm_linked_effects`` is
+        True (ignored for other entries).
+        """
+        checked = self._delete_check(scope, confirm_linked_effects)
+        entry = self._get(id)
+        plan = self._delete_plan(entry, id, checked, confirm_linked_effects)
+        self._transport.write(plan)
