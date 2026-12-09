@@ -24,6 +24,7 @@ Part of #31. Add a public typing quality gate without changing SDK behavior or i
 - The installed wheel, not source inference inside the repository, is the subject of the completeness gate.
 - A 100% score measures annotation completeness, not runtime correctness; all earlier runtime acceptance checks still apply.
 - Public resources may retain internal class names; accurate annotations must preserve their accessible methods and return types.
+- `HTTPError.fields` has concrete public type `list[dict[str, object]]`, matching its existing constructor input and empty-list default. Both write errors expose `resource_id: str | None` and `entry_id: str | None`. Downstream checks cover these repair targets explicitly, since completeness alone would accept a complete but incorrect annotation.
 - `--ignoreexternal` is required to scope completeness to this SDK. Without it, basedpyright 1.40.2 reports incomplete stdlib `decimal`/`numbers` stubs and propagates those into SDK models. Those external annotations cannot be repaired by this SDK. This documented flag still reports the SDK's own missing annotations; downstream smoke tests independently check concrete types.
 - Put the validation interpreter's bin directory first on the checker's PATH, as well as supplying `--pythonpath`: in 1.40.2, verifytypes did not discover the installed wheel with `--pythonpath` alone. Tests must verify nonempty package discovery and must not accept a missing-package failure as the expected red result.
 
