@@ -40,6 +40,7 @@ from ._entry_writes import (
     TransferCompanion,
 )
 from ._models import Account, Category, Currency, Tag
+from ._oauth import OAuthCredentials, OAuthToken
 from ._pagination import Page
 from ._profile import Profile
 from ._rate_limit import RateLimit
@@ -71,6 +72,8 @@ __all__ = [
     "EntrySplit",
     "EntryTransaction",
     "EntryUpdate",
+    "OAuthCredentials",
+    "OAuthToken",
     "Page",
     "Profile",
     "RateLimit",

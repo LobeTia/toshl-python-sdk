@@ -7,6 +7,7 @@ import httpx
 
 from ._budgets import _BudgetHistory, _Budgets, _Currencies, _Summary
 from ._entries import _Entries
+from ._oauth import OAuthCredentials
 from ._profile import Profile, _parse_profile
 from ._rate_limit import RateLimit
 from ._resources import _Accounts, _Categories, _Tags
@@ -27,20 +28,30 @@ class ToshlClient:
     """Reusable Toshl client. Injected HTTP clients remain caller-owned.
 
     Reads are retried according to ``retry``; None means ``RetryPolicy()``.
+    Pass exactly one of ``token`` (a personal token) and ``oauth`` (caller-owned
+    OAuth tokens, refreshed on demand).
     """
 
     def __init__(
         self,
         *,
-        token: str,
+        token: str | None = None,
+        oauth: OAuthCredentials | None = None,
         http_client: httpx.Client | None = None,
         transport: httpx.BaseTransport | None = None,
         timeout: httpx.Timeout | float | None = None,
         retry: RetryPolicy | None = None,
     ) -> None:
-        if not isinstance(token, str):
+        if token is not None and oauth is not None:
+            raise ValueError("Supply either token or oauth, not both.")
+        if oauth is not None:
+            if not isinstance(oauth, OAuthCredentials):
+                raise TypeError("oauth must be OAuthCredentials or None.")
+        elif token is None:
+            raise TypeError("Supply a personal token or oauth credentials.")
+        elif not isinstance(token, str):
             raise TypeError("Token must be a string.")
-        if not token.strip():
+        elif not token.strip():
             raise ValueError("Token must not be blank.")
         if http_client is not None and transport is not None:
             raise ValueError("Supply either http_client or transport, not both.")
@@ -48,7 +59,9 @@ class ToshlClient:
             retry = RetryPolicy()
         elif not isinstance(retry, RetryPolicy):
             raise TypeError("retry must be a RetryPolicy or None.")
-        self._transport = _Transport(token, http_client, transport, timeout, retry)
+        self._transport = _Transport(
+            token, oauth, http_client, transport, timeout, retry
+        )
         self.me = _MeResource(self._transport)
         self.accounts = _Accounts(self._transport)
         self.categories = _Categories(self._transport)
