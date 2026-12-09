@@ -10,13 +10,9 @@ import logging
 
 import httpx
 import pytest
-
-import toshl_sdk as sdk
-from toshl_sdk import errors
-
 from _support import (
+    DEFAULT_TIMEOUT,
     LocalDate,
-    Stream,
     drain,
     ids,
     in_depth,
@@ -25,12 +21,20 @@ from _support import (
     sdk_logs,
     shape,
 )
+from _support import (
+    Wire as SupportWire,
+)
+from _support import (
+    make as support_make,
+)
+
+import toshl_sdk as sdk
+from toshl_sdk import errors
 
 TOKEN = "synthetic-private-token-issue6"
 SECRET = "synthetic-private-marker-issue6"
 AUTH = "Basic " + base64.b64encode((TOKEN + ":").encode()).decode()
 ACCEPT = "application/vnd.toshl+json; version=1, application/json"
-DEFAULT_TIMEOUT = {"connect": 5, "pool": 5, "read": 30, "write": 30}
 FROM = datetime.date(2026, 1, 1)
 TO = datetime.date(2026, 1, 31)
 DATES = {"from_date": FROM, "to_date": TO}
@@ -50,30 +54,8 @@ ODD_VALUE = " 2012-09-04 13:55:27.123 +&=?#%/雪 "
 CONDITIONAL = ("if-none-match", "if-modified-since", "if-match", "if-range")
 
 
-class Wire(httpx.MockTransport):
-    """Answers scripted steps in order and records every request it receives."""
-
-    def __init__(self, steps):
-        self.steps = list(steps)
-        self.requests = []
-        self.streams = []
-        self.closed = False
-        super().__init__(self.handle)
-
-    def handle(self, request):
-        self.requests.append(request)
-        assert len(self.requests) <= len(self.steps), "unexpected request"
-        step = self.steps[len(self.requests) - 1]
-        if isinstance(step, type) and issubclass(step, Exception):
-            raise step(SECRET, request=request)
-        status, content, headers = step
-        stream = Stream(content)
-        self.streams.append(stream)
-        return httpx.Response(status, stream=stream, headers=headers)
-
-    def close(self):
-        self.closed = True
-        super().close()
+class Wire(SupportWire):
+    secret = SECRET
 
 
 def page(*values, modified="m0", link=None, headers=(), content=None):
@@ -96,8 +78,7 @@ NO_RETRY = sdk.RetryPolicy(max_retries=0, sleep=no_sleep)
 
 
 def make(wire, **kwargs):
-    kwargs.setdefault("retry", NO_SLEEP)
-    return sdk.ToshlClient(token=TOKEN, transport=wire, **kwargs)
+    return support_make(wire, TOKEN, recording=False, **kwargs)
 
 
 def start(client, resource, **kwargs):

@@ -12,6 +12,7 @@ import datetime
 import inspect
 import json
 import re
+from collections.abc import Iterator
 
 import httpx
 import pytest
@@ -31,12 +32,145 @@ class Stream(httpx.SyncByteStream):
         self.closed = True
 
 
+# Default client timeouts as sent in every request's ``timeout`` extension.
+DEFAULT_TIMEOUT = {"connect": 5, "pool": 5, "read": 30, "write": 30}
+# Fixed clock and jitter of the recording retry policy (``make``).
+CLOCK = 1_700_000_000.0
+JITTER = 0.5
+
+
+class FailingStream(Stream):
+    """Response body whose read fails with a transport error carrying ``secret``."""
+
+    def __init__(self, exc_type, secret):
+        super().__init__(b"")
+        self.exc_type = exc_type
+        self.secret = secret
+
+    def __iter__(self):
+        raise self.exc_type(self.secret)
+        yield b""  # pragma: no cover
+
+
+class Wire(httpx.MockTransport):
+    """Answers scripted steps in order and records every request it receives.
+
+    A step is ``(status, content, headers)``; an exception class to raise
+    (HTTPX request errors get the request; the raised instance is kept in
+    ``raised``); ``("body-fails", exc_type[, status])`` for a response whose
+    body read fails; or a callable taking the request and returning a step
+    tuple. Each test file subclasses it to set ``secret``, the text of every
+    raised error, and ``buffered``: True builds responses from ``content``
+    (kept in ``responses``) instead of a closable ``Stream`` (in ``streams``).
+    """
+
+    secret = "synthetic-wire-secret"
+    buffered = False
+    unexpected = "unexpected request"
+
+    def __init__(self, steps):
+        self.steps = list(steps)
+        self.requests = []
+        self.streams = []
+        self.responses = []
+        self.raised = []
+        self.closed = False
+        super().__init__(self.handle)
+
+    def handle(self, request):
+        self.requests.append(request)
+        assert len(self.requests) <= len(self.steps), self.unexpected
+        step = self.steps[len(self.requests) - 1]
+        if isinstance(step, type) and issubclass(step, Exception):
+            if issubclass(step, httpx.RequestError):
+                exc = step(self.secret, request=request)
+            else:
+                exc = step(self.secret)
+            self.raised.append(exc)
+            raise exc
+        if callable(step):
+            step = step(request)
+        if step[0] == "body-fails":
+            status = step[2] if len(step) > 2 else 200
+            stream = FailingStream(step[1], self.secret)
+            self.streams.append(stream)
+            return httpx.Response(status, stream=stream)
+        status, content, headers = step
+        if self.buffered:
+            if isinstance(content, str):
+                content = content.encode()
+            response = httpx.Response(status, content=content, headers=headers)
+            self.responses.append(response)
+            return response
+        stream = Stream(content)
+        self.streams.append(stream)
+        return httpx.Response(status, stream=stream, headers=headers)
+
+    def close(self):
+        self.closed = True
+        super().close()
+
+
+def make(wire, token, *, sleeps=None, max_retries=3, recording=True, **kwargs):
+    """A ToshlClient on ``wire``; ``retry`` defaults per test family.
+
+    ``recording`` (write tests): a policy with ``max_retries`` that appends
+    every sleep to ``sleeps`` and uses the fixed ``CLOCK`` and ``JITTER``.
+    Otherwise (read tests): ``RetryPolicy(sleep=no_sleep)``, defaults kept.
+    """
+    import toshl_sdk as sdk
+
+    if "retry" not in kwargs:
+        if recording:
+            sleeps = [] if sleeps is None else sleeps
+            kwargs["retry"] = sdk.RetryPolicy(
+                max_retries=max_retries,
+                sleep=sleeps.append,
+                clock=lambda: CLOCK,
+                jitter=lambda: JITTER,
+            )
+        else:
+            kwargs["retry"] = sdk.RetryPolicy(sleep=no_sleep)
+    return sdk.ToshlClient(token=token, transport=wire, **kwargs)
+
+
+def assert_markers_private(markers, *values):
+    """No marker appears in the str or repr of any value."""
+    rendered = texts(*values)
+    for marker in markers:
+        assert marker not in rendered, marker
+
+
 class LocalDate(datetime.date):
     """A date subclass that is not a datetime: accepted as a bound."""
 
 
 class LocalDateTime(datetime.datetime):
     """A datetime subclass: rejected as a bound."""
+
+
+_ADDRESS = re.compile(r" at 0x[0-9a-fA-F]+")
+
+
+def safe_id(value):
+    """A stable test id: ASCII, printable, no backslash, no memory address.
+
+    pytest escapes control and non-ASCII characters with backslashes, and a
+    second collection in the same process (mutmut's stats run, then its clean
+    run) escapes them again; default reprs embed addresses that change per
+    process. Both break mutmut's test selection by id.
+    """
+    if isinstance(value, Iterator):
+        return type(value).__name__
+    if isinstance(value, bytes):
+        value = value.decode("latin-1")
+    text = _ADDRESS.sub("", value if isinstance(value, str) else repr(value))
+    return "".join(
+        char
+        if char.isascii() and char.isprintable() and char != "\\"
+        else f"U{ord(char):04X}"
+        for char in text
+    )
 
 
 def no_sleep(_):
@@ -87,6 +221,18 @@ def in_depth(axis, cases, depth, smoke):
         for case in cases if value in depth else smoke:
             rows.append((value, *case) if isinstance(case, tuple) else (value, case))
     return rows
+
+
+def per_type(keys, values):
+    """Malformed-field rows for fields that share a parser (TEST-11).
+
+    Every bad value on the first key, the first bad value on the others: the
+    other keys only need to prove they reach the same parser.
+    """
+    keys = list(keys)
+    return [(keys[0], value) for value in values] + [
+        (key, values[0]) for key in keys[1:]
+    ]
 
 
 def one_per_key(cases):

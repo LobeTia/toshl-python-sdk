@@ -19,26 +19,30 @@ from urllib.parse import unquote
 
 import httpx
 import pytest
-
-import toshl_sdk as sdk
-from toshl_sdk import errors
-
 from _support import (
+    assert_markers_private,
+    DEFAULT_TIMEOUT,
     Num,
-    Stream,
     assert_not_chained,
     assert_quiet,
     assert_unchained,
     reply,
-    texts,
     wire_json,
 )
+from _support import (
+    Wire as SupportWire,
+)
+from _support import (
+    make as support_make,
+)
+
+import toshl_sdk as sdk
+from toshl_sdk import errors
 
 TOKEN = "synthetic-private-token-issue26"
 SECRET = "synthetic-private-marker-issue26"
 AUTH = "Basic " + base64.b64encode((TOKEN + ":").encode()).decode()
 ACCEPT = "application/vnd.toshl+json; version=1, application/json"
-DEFAULT_TIMEOUT = {"connect": 5, "pool": 5, "read": 30, "write": 30}
 CLOCK = 1_700_000_000.0
 JITTER = 0.5
 AID = "a-1"
@@ -55,48 +59,12 @@ WRITABLE_TYPES = [
 ]
 
 
-class Wire(httpx.MockTransport):
-    """Answers scripted steps in order and records every request it receives.
-
-    A step is ``(status, content, headers)`` or an exception class to raise
-    (the raised instance is kept in ``raised``).
-    """
-
-    def __init__(self, steps):
-        self.steps = list(steps)
-        self.requests = []
-        self.streams = []
-        self.raised = []
-        self.closed = False
-        super().__init__(self.handle)
-
-    def handle(self, request):
-        self.requests.append(request)
-        assert len(self.requests) <= len(self.steps), "unexpected request"
-        step = self.steps[len(self.requests) - 1]
-        if isinstance(step, type) and issubclass(step, Exception):
-            exc = step(SECRET, request=request)
-            self.raised.append(exc)
-            raise exc
-        status, content, headers = step
-        stream = Stream(content)
-        self.streams.append(stream)
-        return httpx.Response(status, stream=stream, headers=headers)
-
-    def close(self):
-        self.closed = True
-        super().close()
+class Wire(SupportWire):
+    secret = SECRET
 
 
 def make(wire, sleeps=None, max_retries=3):
-    sleeps = [] if sleeps is None else sleeps
-    policy = sdk.RetryPolicy(
-        max_retries=max_retries,
-        sleep=sleeps.append,
-        clock=lambda: CLOCK,
-        jitter=lambda: JITTER,
-    )
-    return sdk.ToshlClient(token=TOKEN, transport=wire, retry=policy)
+    return support_make(wire, TOKEN, sleeps=sleeps, max_retries=max_retries)
 
 
 def assert_on_origin(request, method):
@@ -1325,9 +1293,7 @@ def marked_account(**overrides):
 
 
 def assert_private(*values):
-    rendered = texts(*values)
-    for marker in MARKERS:
-        assert marker not in rendered, marker
+    assert_markers_private(MARKERS, *values)
 
 
 def test_models_results_and_errors_are_private_and_quiet(caplog, capsys, recwarn):

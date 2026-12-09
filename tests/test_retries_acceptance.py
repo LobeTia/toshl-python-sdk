@@ -16,13 +16,14 @@ import httpx
 import pytest
 from toshl_sdk import Profile, RateLimit, RetryPolicy, ToshlClient, errors
 
+from _support import DEFAULT_TIMEOUT
+
 TOKEN = "synthetic-token-7af39"
 EMAIL = "private-person@example.invalid"
 BODY_SECRET = "opaque-response-secret-32c"
 QUERY_SECRET = "private-query-marker-93a"
 AUTH = "Basic " + base64.b64encode((TOKEN + ":").encode()).decode()
 ACCEPT = "application/vnd.toshl+json; version=1, application/json"
-DEFAULT_TIMEOUT = {"connect": 5.0, "pool": 5.0, "read": 30.0, "write": 30.0}
 NOW = 1_700_000_000.0  # synthetic epoch seconds for the injected clock
 PROFILE_BODY = b'{"id":"person-7"}'
 ERROR_BODY = (
@@ -60,6 +61,7 @@ NON_RETRYABLE_STATUSES = [
     (505, errors.ServerError),
     (507, errors.ServerError),
     (599, errors.ServerError),
+    (300, errors.HTTPError),
     (301, errors.HTTPError),
     (302, errors.HTTPError),
     (304, errors.HTTPError),
@@ -642,6 +644,11 @@ INVALID_RETRY_AFTER = [
     "NaN",
     "Tue, 99 Nov 2023 22:13:27 GMT",
     "2023-11-14T22:13:27Z",
+    # Out-of-range times (TEST-5).
+    "Tue, 14 Nov 2023 24:00:00 GMT",
+    "Tue, 14 Nov 2023 23:60:00 GMT",
+    "Tue, 14 Nov 2023 23:59:60 GMT",
+    "Tue Nov 14 24:00:00 2023",
     # RFC 850 dates are unparseable (tech-debt-1 TEST-4).
     "Sunday, 06-Nov-94 08:49:37 GMT",
     "Tuesday, 14-Nov-23 22:13:27 GMT",

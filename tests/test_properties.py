@@ -16,13 +16,23 @@ from decimal import Decimal
 
 import httpx
 import pytest
+from _support import (
+    Num,
+    no_sleep,
+    texts,
+    wire_json,
+)
+from _support import (
+    Wire as SupportWire,
+)
+from _support import (
+    make as support_make,
+)
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 import toshl_sdk as sdk
 from toshl_sdk import errors
-
-from _support import Num, no_sleep, texts, wire_json
 
 settings.register_profile(
     "toshl-properties",
@@ -41,26 +51,13 @@ LIMIT = Decimal(10) ** 15
 LOCATION = ("Location", "/entries/n-1")
 
 
-class Wire(httpx.MockTransport):
-    """Answers scripted ``(status, content, headers)`` steps, recording requests."""
-
-    def __init__(self, steps):
-        self.steps = list(steps)
-        self.requests = []
-        super().__init__(self.handle)
-
-    def handle(self, request):
-        self.requests.append(request)
-        assert len(self.requests) <= len(self.steps), "unexpected request"
-        status, content, headers = self.steps[len(self.requests) - 1]
-        if isinstance(content, str):
-            content = content.encode()
-        return httpx.Response(status, content=content, headers=list(headers))
+class Wire(SupportWire):
+    buffered = True
 
 
 def make(wire, retry=None):
     retry = retry or sdk.RetryPolicy(max_retries=0, sleep=no_sleep)
-    return sdk.ToshlClient(token=TOKEN, transport=wire, retry=retry)
+    return support_make(wire, TOKEN, retry=retry)
 
 
 def create_request(**overrides):
