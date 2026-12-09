@@ -5,6 +5,7 @@ from dataclasses import FrozenInstanceError, dataclass
 from typing import Self, TypeVar
 
 from . import errors
+from ._budget_models import Budget
 from ._entry_writes import (
     _KEEP,
     _blank,
@@ -226,7 +227,7 @@ class TagUpdate(_Update):
         return cls._from_read(tag, name, type, category)
 
 
-_Record = TypeVar("_Record", Account, Category, Tag)
+_Record = TypeVar("_Record", Account, Budget, Category, Tag)
 
 
 def _created(
