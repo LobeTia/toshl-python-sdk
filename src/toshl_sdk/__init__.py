@@ -1,6 +1,7 @@
 """Unofficial typed Toshl Finance SDK."""
 
 from . import errors
+from ._account_writes import AccountCreate, AccountCreated, AccountUpdate
 from ._budget_models import (
     Budget,
     BudgetHistory,
@@ -35,6 +36,9 @@ from ._sync import SyncCheckpoint, SyncRun
 
 __all__ = [
     "Account",
+    "AccountCreate",
+    "AccountCreated",
+    "AccountUpdate",
     "Budget",
     "BudgetHistory",
     "BudgetRecurrence",
