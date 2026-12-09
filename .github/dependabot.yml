@@ -1,9 +1,13 @@
 version: 2
 updates:
+  # Every requirement file in .github/ (*.txt): ci-requirements.txt,
+  # mutation-requirements.txt (which includes it) and build-constraints.txt.
   - package-ecosystem: pip
     directory: /.github
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       ci-tools:
         patterns: ['*']
@@ -11,6 +15,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ['*']

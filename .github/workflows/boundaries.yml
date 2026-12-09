@@ -57,8 +57,8 @@ jobs:
               echo "qa/ branch: QA/PM changes, reviewed by the owner before merge."
               ;;
             dependabot/*)
-              if grep -vE '^\.github/(ci-requirements\.txt|workflows/[^/]+\.ya?ml)$' <<<"$changed"; then
-                fail "dependabot/ branches may only change .github/ci-requirements.txt and .github/workflows/."
+              if grep -vE '^\.github/([^/]+\.txt|workflows/[^/]+\.ya?ml)$' <<<"$changed"; then
+                fail "dependabot/ branches may only change .github/*.txt and .github/workflows/."
               fi
               ;;
             *)

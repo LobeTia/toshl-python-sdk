@@ -69,7 +69,7 @@ Issues with no production behavior (test refactors, property tests, CI workflows
 ## Automated checks
 
 - **Contribution boundaries** (runs from main's copy of boundaries.yml, so a branch cannot edit it):
-  - Branch prefixes: `qa/` for issue work, reviewed by the owner before merge; `test/` (tests/ only) and `impl/` (only src/, examples/ and pyproject.toml) for single-role fixes; `dependabot/` (only .github/ci-requirements.txt and .github/workflows/). Anything else fails.
+  - Branch prefixes: `qa/` for issue work, reviewed by the owner before merge; `test/` (tests/ only) and `impl/` (only src/, examples/ and pyproject.toml) for single-role fixes; `dependabot/` (only .github/*.txt requirement files and .github/workflows/). Anything else fails.
 - **Validate**: one job on Python 3.14 runs scripts/validate.sh against the head's own tests, with lint and type checks that target Python 3.11, 100% installed-package SDK type completeness via basedpyright (external annotations excluded), and a 95% branch-coverage floor.
 - **Weekly**: Python 3.11, 3.12, 3.13 and 3.14, plus the minimum supported HTTPX, every Monday and on demand. Not a merge gate; a failure becomes an issue.
 - main requires a PR and the Validate and Contribution boundaries checks. No force pushes or deletion.
