@@ -4,6 +4,7 @@
 # plugin for the async acceptance tests (#9).
 
 anyio==4.16.0
+basedpyright==1.40.2
 build==1.6.1
 coverage==7.18.0
 hypothesis==6.170.35

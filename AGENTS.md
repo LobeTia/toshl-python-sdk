@@ -22,6 +22,7 @@ Each issue's acceptance contract lives in docs/contracts/. Read every contract b
 - [Issue #28: repeating-entry and transfer writes](docs/contracts/issue-28.md)
 - [Issue #10: OAuth bearer tokens and refresh](docs/contracts/issue-10.md)
 - [Issue #9: asynchronous client](docs/contracts/issue-9.md)
+- [Issue #32: public type completeness](docs/contracts/issue-32.md)
 
 Only QA/PM edits AGENTS.md, CLAUDE.md and docs/contracts/. Every other role treats them as read-only.
 
@@ -70,7 +71,7 @@ Issues with no production behavior (test refactors, property tests, CI workflows
 - **Contribution boundaries** (runs from main's copy of boundaries.yml, so a branch cannot edit it):
   - Branch prefixes: `qa/` for issue work; `test/` (tests/ only) and `impl/` (no tests/, .github/, AGENTS.md, CLAUDE.md or docs/contracts/) for single-role fixes under the current pin; `dependabot/` (only .github/ci-requirements.txt and .github/workflows/). Anything else fails.
   - On a `qa/` PR that changes the pin to T: T must be in the branch history and tests/ at the head must equal tests/ at T.
-- **Validate**: one job on Python 3.14 runs scripts/validate.sh against the pinned tests, with lint and type checks that target Python 3.11 and a 95% branch-coverage floor.
+- **Validate**: one job on Python 3.14 runs scripts/validate.sh against the pinned tests, with lint and type checks that target Python 3.11, 100% installed-package SDK type completeness via basedpyright (external annotations excluded), and a 95% branch-coverage floor.
 - **Weekly**: Python 3.11, 3.12, 3.13 and 3.14, plus the minimum supported HTTPX, every Monday and on demand. Not a merge gate; a failure becomes an issue.
 - main requires a PR and the Validate and Contribution boundaries checks. No force pushes or deletion.
 

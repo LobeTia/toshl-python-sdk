@@ -91,7 +91,7 @@ class WriteResponseError(ResponseDecodeError):
     ) -> None:
         self.status_code = status_code
         self.entry_id = entry_id
-        self.resource_id = entry_id if resource_id is None else resource_id
+        self.resource_id: str | None = entry_id if resource_id is None else resource_id
         super().__init__("Toshl write was applied but its response was unusable.")
 
 
@@ -129,7 +129,7 @@ class WriteOutcomeUnknown(ToshlError):
     ) -> None:
         self.method = method
         self.entry_id = entry_id
-        self.resource_id = entry_id if resource_id is None else resource_id
+        self.resource_id: str | None = entry_id if resource_id is None else resource_id
         self.transport_error = transport_error
         super().__init__("Toshl write outcome is unknown; re-read before acting.")
 
@@ -155,7 +155,7 @@ class HTTPError(ToshlError):
         self.status_code = status_code
         self.error_id = error_id
         self.description = description
-        self.fields = fields if fields is not None else []
+        self.fields: list[dict[str, object]] = fields if fields is not None else []
         self.retry_after = retry_after
         super().__init__(f"Toshl API returned HTTP {status_code}.")
 

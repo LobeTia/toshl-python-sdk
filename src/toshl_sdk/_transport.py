@@ -271,6 +271,8 @@ class _TransportBase:
 
 
 class _Transport(_TransportBase):
+    rate_limit: RateLimit | None
+
     def __init__(
         self,
         token: str | None,

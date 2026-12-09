@@ -12,7 +12,7 @@ import httpx
 
 from . import errors
 from ._oauth import OAuthCredentials, _AsyncOAuthSession
-from ._rate_limit import _parse_rate_limit
+from ._rate_limit import RateLimit, _parse_rate_limit
 from ._retry import RetryPolicy
 from ._transport import (
     _SEND_ERRORS,
@@ -31,6 +31,8 @@ from ._transport import (
 
 
 class _AsyncTransport(_TransportBase):
+    rate_limit: RateLimit | None
+
     def __init__(
         self,
         token: str | None,
