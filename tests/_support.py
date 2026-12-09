@@ -76,6 +76,27 @@ def flat(method, yielded):
     return [item.id for item in yielded]
 
 
+def in_depth(axis, cases, depth, smoke):
+    """Rows for a shared grid, per AGENTS.md "Test budget and depth".
+
+    Axis values in ``depth`` run every case; the other axis values run only
+    ``smoke``. A row is ``(axis value, *case)``; scalar cases are wrapped.
+    """
+    rows = []
+    for value in axis:
+        for case in cases if value in depth else smoke:
+            rows.append((value, *case) if isinstance(case, tuple) else (value, case))
+    return rows
+
+
+def one_per_key(cases):
+    """The first case for each distinct leading element (field or key name)."""
+    seen = {}
+    for case in cases:
+        seen.setdefault(case[0], case)
+    return list(seen.values())
+
+
 def shape(function):
     return {
         name: (parameter.kind, parameter.default)
