@@ -74,15 +74,15 @@ class ToshlClient:
         self._transport = _Transport(
             token, oauth, http_client, transport, timeout, retry
         )
-        self.me = _MeResource(self._transport)
-        self.accounts = _Accounts(self._transport)
-        self.categories = _Categories(self._transport)
-        self.tags = _Tags(self._transport)
-        self.entries = _Entries(self._transport)
-        self.budgets = _Budgets(self._transport)
-        self.budget_history = _BudgetHistory(self._transport)
-        self.currencies = _Currencies(self._transport)
-        self.summary = _Summary(self._transport)
+        self.me: _MeResource = _MeResource(self._transport)
+        self.accounts: _Accounts = _Accounts(self._transport)
+        self.categories: _Categories = _Categories(self._transport)
+        self.tags: _Tags = _Tags(self._transport)
+        self.entries: _Entries = _Entries(self._transport)
+        self.budgets: _Budgets = _Budgets(self._transport)
+        self.budget_history: _BudgetHistory = _BudgetHistory(self._transport)
+        self.currencies: _Currencies = _Currencies(self._transport)
+        self.summary: _Summary = _Summary(self._transport)
 
     @property
     def rate_limit(self) -> RateLimit | None:

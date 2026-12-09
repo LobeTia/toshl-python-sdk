@@ -54,15 +54,15 @@ class AsyncToshlClient:
         self._transport = _AsyncTransport(
             token, oauth, http_client, transport, timeout, retry
         )
-        self.me = _AsyncMe(self._transport)
-        self.accounts = _AsyncAccounts(self._transport)
-        self.categories = _AsyncCategories(self._transport)
-        self.tags = _AsyncTags(self._transport)
-        self.entries = _AsyncEntries(self._transport)
-        self.budgets = _AsyncBudgets(self._transport)
-        self.budget_history = _AsyncBudgetHistory(self._transport)
-        self.currencies = _AsyncCurrencies(self._transport)
-        self.summary = _AsyncSummary(self._transport)
+        self.me: _AsyncMe = _AsyncMe(self._transport)
+        self.accounts: _AsyncAccounts = _AsyncAccounts(self._transport)
+        self.categories: _AsyncCategories = _AsyncCategories(self._transport)
+        self.tags: _AsyncTags = _AsyncTags(self._transport)
+        self.entries: _AsyncEntries = _AsyncEntries(self._transport)
+        self.budgets: _AsyncBudgets = _AsyncBudgets(self._transport)
+        self.budget_history: _AsyncBudgetHistory = _AsyncBudgetHistory(self._transport)
+        self.currencies: _AsyncCurrencies = _AsyncCurrencies(self._transport)
+        self.summary: _AsyncSummary = _AsyncSummary(self._transport)
 
     @property
     def rate_limit(self) -> RateLimit | None:
