@@ -71,7 +71,7 @@ Issues with no production behavior (test refactors, property tests, CI workflows
 - **Contribution boundaries** (runs from main's copy of boundaries.yml, so a branch cannot edit it):
   - Branch prefixes: `qa/` for issue work, reviewed by the owner before merge; `test/` (tests/ only) and `impl/` (only src/, examples/ and pyproject.toml) for single-role fixes; `dependabot/` (only .github/*.txt requirement files and .github/workflows/). Anything else fails.
 - **Validate**: one job on Python 3.14 runs scripts/validate.sh against the head's own tests, with lint and type checks that target Python 3.11, 100% installed-package SDK type completeness via basedpyright (external annotations excluded), and a 95% branch-coverage floor.
-- **Weekly**: Python 3.11, 3.12, 3.13 and 3.14, plus the minimum supported HTTPX, every Monday and on demand. Not a merge gate; a failure becomes an issue.
+- **Weekly**: Python 3.11 with the minimum supported HTTPX, 3.12 and 3.13 (tests only, `--tests-only`), and a full validate.sh on 3.14 with the newest HTTPX, every Monday and on demand. Not a merge gate; a failure becomes an issue.
 - main requires a PR and the Validate and Contribution boundaries checks. No force pushes or deletion.
 
 ## GitHub issue tracking
@@ -84,7 +84,7 @@ Use explicit typed public interfaces, a reusable HTTPX client, and a small separ
 
 Tests use synthetic data, injected mock transports, and no credentials. Exercise observable public behavior and failure paths rather than private method layout. No real API calls, sleeps, or financial fixtures in normal CI. Retries must be bounded and read-only; pagination must reject foreign origins. Do not copy service-specific retry behavior from unrelated SDKs.
 
-Validate with `scripts/validate.sh`, the same script CI runs: `scripts/validate.sh [--python PATH] [--tests DIR] [--httpx VERSION] [--verbose]`. It is silent on success (exit 0) and prints only the failing step on failure, with at most 40 failing tests listed. Keep it that way in reports too: state "validate.sh passed" rather than pasting output, and quote only failure lines. Use --verbose only to debug. It builds the wheel and sdist, installs the wheel into a fresh venv with the exact tools from .github/ci-requirements.txt (HTTPX comes from the wheel's dependency range), runs Ruff and mypy targeting Python 3.11, runs the acceptance tests from a copy outside the checkout with sockets disabled, and runs any examples/*.py offline. Maintain source compatibility with Python 3.11 through 3.14.
+Validate with `scripts/validate.sh`, the same script CI runs: `scripts/validate.sh [--python PATH] [--tests DIR] [--httpx VERSION] [--tests-only] [--verbose]`. It is silent on success (exit 0) and prints only the failing step on failure, with at most 40 failing tests listed. Keep it that way in reports too: state "validate.sh passed" rather than pasting output, and quote only failure lines. Use --verbose only to debug. It builds the wheel and sdist, installs the wheel into a fresh venv with the exact tools from .github/ci-requirements.txt (HTTPX comes from the wheel's dependency range), runs Ruff and mypy targeting Python 3.11, runs the acceptance tests from a copy outside the checkout with sockets disabled, and runs any examples/*.py offline. Maintain source compatibility with Python 3.11 through 3.14.
 
 ## Handoff evidence
 

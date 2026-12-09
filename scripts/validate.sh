@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Single validation entry point for CI and every agent role.
-#   scripts/validate.sh [--python PATH] [--tests DIR] [--httpx VERSION] [--verbose]
+#   scripts/validate.sh [--python PATH] [--tests DIR] [--httpx VERSION] [--tests-only] [--verbose]
 # Fails if acceptance-test branch coverage of toshl_sdk drops below 95%.
 # Builds the wheel and sdist, installs the wheel into a fresh venv with the
 # pinned tools, lints and type-checks for Python 3.11, runs the acceptance
@@ -10,19 +10,23 @@
 #
 # Silent on success: no output, exit 0. On failure it prints only the failing
 # step and its output (test failures are capped), then exits non-zero.
-# --verbose prints everything.
+# --verbose prints everything. --tests-only skips the lint, type and
+# type-completeness steps, which target Python 3.11 and give the same result on
+# every interpreter (the weekly matrix uses it).
 set -euo pipefail
 
 python=python3
 tests=""
 httpx_version=""
 verbose=0
+tests_only=0
 coverage_floor=95
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --python) python="$2"; shift 2 ;;
     --tests) tests="$2"; shift 2 ;;
     --httpx) httpx_version="$2"; shift 2 ;;
+    --tests-only) tests_only=1; shift ;;
     --verbose) verbose=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -71,15 +75,17 @@ if [[ -n "$httpx_version" ]]; then
 fi
 run "$venv/python" -c 'import httpx, toshl_sdk'
 
-step "lint and types (target Python 3.11)"
-cd "$repo"
-run "$venv/ruff" check --isolated --target-version py311 src
-run "$venv/ruff" format --check --isolated --target-version py311 src
-run "$venv/mypy" --strict --python-version 3.11 src/toshl_sdk
+if [[ $tests_only -eq 0 ]]; then
+  step "lint and types (target Python 3.11)"
+  cd "$repo"
+  run "$venv/ruff" check --isolated --target-version py311 src
+  run "$venv/ruff" format --check --isolated --target-version py311 src
+  run "$venv/mypy" --strict --python-version 3.11 src/toshl_sdk
 
-step "public type completeness (100%)"
-cd "$work"
-run env PATH="$venv:$PATH" "$venv/basedpyright" --pythonpath "$venv/python" --pythonversion 3.11 --verifytypes toshl_sdk --ignoreexternal
+  step "public type completeness (100%)"
+  cd "$work"
+  run env PATH="$venv:$PATH" "$venv/basedpyright" --pythonpath "$venv/python" --pythonversion 3.11 --verifytypes toshl_sdk --ignoreexternal
+fi
 
 step "acceptance tests"
 cp -R "$tests" "$work/tests"
