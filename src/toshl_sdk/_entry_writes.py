@@ -1,4 +1,4 @@
-"""Entry write models, validation, JSON encoding and response parsing.
+"""Entry write models and validation; responses use _write_core.
 
 Amounts, descriptions, tags, IDs, dates, ``modified`` values and custom data
 never appear in a repr, str or exception message of anything here.
@@ -6,29 +6,25 @@ never appear in a repr, str or exception message of anything here.
 
 import datetime
 import enum
-import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import FrozenInstanceError, dataclass
 from decimal import Decimal
 from typing import Self
-from urllib.parse import unquote
 
 from . import errors
-from ._entry_models import Entry, EntryRepeat, EntryTransaction, _parse_entry
-from ._json import _decode
-from ._models import Currency
-from ._resources import _segment, _sequence
+from ._entry_models import Entry, EntryRepeat, EntryTransaction
+from ._params import _segment, _sequence
+from ._write_core import _body, _currency_fields, _custom, _tree, _unsupported
 
 _LIMIT = Decimal(10**15)
+_ENTRY = errors.UnsupportedEntryError
+_LACKS = "Entry lacks a required field."
 _CURRENCY = re.compile(r"[A-Z0-9_]{2,10}")
 _MAX_DESC = 255
 # Extra keys of a read entry that are sent back on update, raw.
 _RAW_KEYS = ("location", "images", "reminders", "review", "settle", "extra")
 _READ_ONLY_IMAGE_KEYS = frozenset({"path", "filename", "type", "status"})
-_LOCATION_PREFIXES = ("https://api.toshl.com/entries/", "/entries/")
-_LOCATION_SEGMENT = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@%-]+")
-_JSON_SPACE = b" \t\r\n"
 _FREQUENCIES = ("daily", "weekly", "monthly", "yearly")
 _SCOPES = ("one", "tail", "all")
 _MAX_INTERVAL = 127
@@ -139,83 +135,6 @@ def _flag(value: object) -> bool | None:
     if value is not None and not isinstance(value, bool):
         raise TypeError("Completed must be a boolean.")
     return value
-
-
-def _copy_tree(value: object, active: tuple[int, ...] = ()) -> object:
-    """Validated deep copy of a free-form JSON tree."""
-    if value is None or isinstance(value, (bool, str)):
-        return value
-    if isinstance(value, int):
-        return int(value)
-    if isinstance(value, Decimal):
-        if not value.is_finite():
-            raise ValueError("Custom data must be finite.")
-        return Decimal(value)
-    if isinstance(value, (dict, list)):
-        if id(value) in active:
-            raise ValueError("Custom data must not contain cycles.")
-        path = (*active, id(value))
-        if isinstance(value, list):
-            return [_copy_tree(item, path) for item in value]
-        copied: dict[str, object] = {}
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise TypeError("Custom data keys must be strings.")
-            copied[key] = _copy_tree(item, path)
-        return copied
-    raise TypeError("Custom data must use dicts, lists, strings, ints and Decimals.")
-
-
-def _tree(value: object) -> object:
-    try:
-        return _copy_tree(value)
-    except RecursionError:
-        raise ValueError("Custom data is nested too deeply.") from None
-
-
-def _custom(value: Mapping[str, object] | None) -> dict[str, object] | None:
-    if value is None:
-        return None
-    if not isinstance(value, Mapping):
-        raise TypeError("Custom data must be a mapping.")
-    copied = _tree(dict(value))
-    assert isinstance(copied, dict)
-    return copied
-
-
-# Encoding
-
-
-def _encode(value: object) -> str:
-    """JSON text of a validated tree; Decimals keep their exact digits."""
-    if value is None:
-        return "null"
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, str):
-        return json.dumps(value)
-    if isinstance(value, int):
-        return str(int(value))
-    if isinstance(value, Decimal):
-        if not value.is_finite():
-            raise ValueError("Numbers must be finite.")
-        return str(Decimal(value))
-    if isinstance(value, list):
-        return "[" + ",".join(_encode(item) for item in value) + "]"
-    if isinstance(value, dict):
-        return (
-            "{"
-            + ",".join(json.dumps(str(k)) + ":" + _encode(v) for k, v in value.items())
-            + "}"
-        )
-    raise TypeError("Value cannot be encoded.")
-
-
-def _body(fields: dict[str, object]) -> bytes:
-    try:
-        return _encode(fields).encode("ascii")
-    except RecursionError:
-        raise ValueError("Request is nested too deeply.") from None
 
 
 # Request models
@@ -386,10 +305,6 @@ class EntryCreated:
     entry: Entry | None = None
 
 
-def _unsupported(message: str) -> errors.UnsupportedEntryError:
-    return errors.UnsupportedEntryError(message)
-
-
 def _scalar(value: object, kind: type) -> object:
     if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
         raise TypeError("Entry field has an unexpected type.")
@@ -402,15 +317,6 @@ def _nested(known: dict[str, object], extra: Mapping[str, object]) -> dict[str, 
     assert isinstance(copied, dict)
     fields.update(copied)
     return fields
-
-
-def _currency_fields(currency: Currency) -> dict[str, object]:
-    if not isinstance(currency.code, str):
-        raise _unsupported("Entry lacks a required field.") from None
-    return _nested(
-        {"code": currency.code, "rate": currency.rate, "fixed": currency.fixed},
-        currency.extra,
-    )
 
 
 def _images(value: object) -> object:
@@ -427,9 +333,9 @@ def _images(value: object) -> object:
 
 def _repeat_fields(repeat: EntryRepeat) -> dict[str, object]:
     if repeat.start is None or repeat.frequency is None or repeat.interval is None:
-        raise _unsupported("Repeat lacks a required field.") from None
+        raise _unsupported("Repeat lacks a required field.", _ENTRY) from None
     if any(key not in _REPEAT_SENT + _REPEAT_DROPPED for key in repeat.extra):
-        raise _unsupported("Repeat has fields this SDK cannot send.") from None
+        raise _unsupported("Repeat has fields this SDK cannot send.", _ENTRY) from None
     known: dict[str, object] = {
         "id": None if repeat.id is None else _scalar(repeat.id, str),
         "start": datetime.date.isoformat(_day(repeat.start)),
@@ -452,13 +358,13 @@ def _repeat_fields(repeat: EntryRepeat) -> dict[str, object]:
 def _transaction_fields(item: EntryTransaction) -> dict[str, object]:
     if item.account is None or item.currency is None or item.extra:
         raise _unsupported(
-            "Transfer lacks or has fields this SDK cannot send."
+            "Transfer lacks or has fields this SDK cannot send.", _ENTRY
         ) from None
     known: dict[str, object] = {
         "id": None if item.id is None else _scalar(item.id, str),
         "account": _scalar(item.account, str),
         "amount": None if item.amount is None else _scalar(item.amount, Decimal),
-        "currency": _currency_fields(item.currency),
+        "currency": _currency_fields(item.currency, _LACKS, _ENTRY),
     }
     return _nested(known, {})
 
@@ -525,11 +431,13 @@ class EntryUpdate:
             raise TypeError("Entry required.")
         _segment(entry.id)
         if entry.deleted:
-            raise _unsupported("Deleted entries cannot be updated.") from None
+            raise _unsupported("Deleted entries cannot be updated.", _ENTRY) from None
         if not isinstance(entry.modified, str) or not entry.modified.strip():
-            raise _unsupported("Entry has no modified value.") from None
+            raise _unsupported("Entry has no modified value.", _ENTRY) from None
         if any(key not in _RAW_KEYS for key in entry.extra):
-            raise _unsupported("Entry has fields this SDK cannot send.") from None
+            raise _unsupported(
+                "Entry has fields this SDK cannot send.", _ENTRY
+            ) from None
         for name, value in (
             ("amount", amount),
             ("currency", currency),
@@ -598,7 +506,7 @@ class EntryUpdate:
         if not isinstance(change, _Missing):
             return _amount(change)
         if entry.amount is None:
-            raise _unsupported("Entry lacks a required field.") from None
+            raise _unsupported(_LACKS, _ENTRY) from None
         return _tree(_scalar(entry.amount, Decimal))
 
     @staticmethod
@@ -606,18 +514,18 @@ class EntryUpdate:
         if not isinstance(change, _Missing):
             code = _code(change)
             if entry.currency is not None and entry.currency.code == code:
-                return _currency_fields(entry.currency)
+                return _currency_fields(entry.currency, _LACKS, _ENTRY)
             return {"code": code}
         if entry.currency is None:
-            raise _unsupported("Entry lacks a required field.") from None
-        return _currency_fields(entry.currency)
+            raise _unsupported(_LACKS, _ENTRY) from None
+        return _currency_fields(entry.currency, _LACKS, _ENTRY)
 
     @staticmethod
     def _pick_date(entry: Entry, change: datetime.date | None | _Missing) -> object:
         if not isinstance(change, _Missing):
             return datetime.date.isoformat(_day(change))
         if entry.date is None:
-            raise _unsupported("Entry lacks a required field.") from None
+            raise _unsupported(_LACKS, _ENTRY) from None
         return datetime.date.isoformat(_day(entry.date))
 
     @staticmethod
@@ -625,7 +533,7 @@ class EntryUpdate:
         if not isinstance(change, _Missing):
             return _name(change)
         if read is None:
-            raise _unsupported("Entry lacks a required field.") from None
+            raise _unsupported(_LACKS, _ENTRY) from None
         return _scalar(read, str)
 
     def _has_repeat(self) -> bool:
@@ -633,66 +541,3 @@ class EntryUpdate:
 
     def _wire(self) -> bytes:
         return _body(self._fields)
-
-
-# Responses
-
-
-def _blank(content: bytes) -> bool:
-    return not content.strip(_JSON_SPACE)
-
-
-def _location_id(location: str, resource: str = "entries") -> str | None:
-    """ID from a ``Location`` for one record of the expected resource."""
-    for prefix in (f"https://api.toshl.com/{resource}/", f"/{resource}/"):
-        if location.startswith(prefix):
-            segment = location[len(prefix) :]
-            break
-    else:
-        return None
-    if _LOCATION_SEGMENT.fullmatch(segment) is None:
-        return None
-    try:
-        decoded = unquote(segment, errors="strict")
-    except UnicodeDecodeError:
-        return None
-    if not decoded.strip() or decoded in (".", ".."):
-        return None
-    return decoded
-
-
-def _usable_id(value: str) -> bool:
-    return bool(value.strip()) and value not in (".", "..")
-
-
-def _parse_created(status: int, location: str | None, content: bytes) -> EntryCreated:
-    located: str | None = None
-    if location is not None:
-        located = _location_id(location)
-        if located is None:
-            raise errors.WriteResponseError(status, None) from None
-    if _blank(content):
-        if located is None:
-            raise errors.WriteResponseError(status, None) from None
-        return EntryCreated(located, None)
-    try:
-        entry = _parse_entry(_decode(content))
-    except errors.ResponseDecodeError:
-        entry = None
-    if entry is None or not _usable_id(entry.id):
-        raise errors.WriteResponseError(status, None) from None
-    if located is not None and located != entry.id:
-        raise errors.WriteResponseError(status, None) from None
-    return EntryCreated(entry.id, entry)
-
-
-def _parse_updated(status: int, entry_id: str, content: bytes) -> Entry | None:
-    if _blank(content):
-        return None
-    try:
-        entry = _parse_entry(_decode(content))
-    except errors.ResponseDecodeError:
-        entry = None
-    if entry is None or entry.id != entry_id:
-        raise errors.WriteResponseError(status, entry_id) from None
-    return entry

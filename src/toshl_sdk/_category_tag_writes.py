@@ -1,24 +1,14 @@
 """Full category and tag writes, preserving fields from a read snapshot."""
 
-from collections.abc import Callable, Mapping
-from dataclasses import FrozenInstanceError, dataclass
-from typing import Self, TypeVar
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Self
 
 from . import errors
-from ._budget_models import Budget
-from ._entry_writes import (
-    _KEEP,
-    _blank,
-    _body,
-    _custom,
-    _location_id,
-    _Missing,
-    _tree,
-    _usable_id,
-)
-from ._json import _decode
-from ._models import Account, Category, Tag
-from ._resources import _segment
+from ._entry_writes import _KEEP, _Missing
+from ._models import Category, Tag
+from ._params import _segment
+from ._write_core import _body, _custom, _tree, _Update
 
 
 def _name(value: object) -> str:
@@ -118,24 +108,10 @@ def _eligible(record: Category | Tag) -> None:
             ) from None
 
 
-class _Update:
-    __slots__ = ("_fields",)
-    _fields: dict[str, object]
+class _CategoryTagUpdate(_Update):
+    """Shared builder of category and tag updates."""
 
-    def __init__(self, *args: object, **kwargs: object) -> None:
-        raise TypeError("Build an update from a read resource.")
-
-    def __setattr__(self, name: str, value: object) -> None:
-        raise FrozenInstanceError("Update is frozen.")
-
-    def __delattr__(self, name: str) -> None:
-        raise FrozenInstanceError("Update is frozen.")
-
-    @property
-    def id(self) -> str:
-        value = self._fields["id"]
-        assert isinstance(value, str)
-        return value
+    __slots__ = ()
 
     @classmethod
     def _from_read(
@@ -184,11 +160,8 @@ class _Update:
         _body(fields)
         return result
 
-    def _wire(self) -> bytes:
-        return _body(self._fields)
 
-
-class CategoryUpdate(_Update):
+class CategoryUpdate(_CategoryTagUpdate):
     """Full category update; requires ``categories:rw`` to send."""
 
     __slots__ = ()
@@ -207,7 +180,7 @@ class CategoryUpdate(_Update):
         return cls._from_read(category, name, type)
 
 
-class TagUpdate(_Update):
+class TagUpdate(_CategoryTagUpdate):
     """Full tag update; requires ``tags:rw`` to send."""
 
     __slots__ = ()
@@ -225,55 +198,3 @@ class TagUpdate(_Update):
         if not isinstance(tag, Tag):
             raise TypeError("Tag required.")
         return cls._from_read(tag, name, type, category)
-
-
-_Record = TypeVar("_Record", Account, Budget, Category, Tag)
-
-
-def _created(
-    status: int,
-    location: str | None,
-    content: bytes,
-    resource: str,
-    parse: Callable[[object], _Record],
-) -> tuple[str, _Record | None]:
-    located = None
-    if location is not None:
-        located = _location_id(location, resource)
-        if located is None:
-            raise errors.WriteResponseError(status) from None
-    if _blank(content):
-        if located is None:
-            raise errors.WriteResponseError(status) from None
-        return located, None
-    record = _response_record(content, parse)
-    if (
-        record is None
-        or not _usable_id(record.id)
-        or (located is not None and located != record.id)
-    ):
-        raise errors.WriteResponseError(status) from None
-    return record.id, record
-
-
-def _response_record(
-    content: bytes, parse: Callable[[object], _Record]
-) -> _Record | None:
-    try:
-        return parse(_decode(content))
-    except errors.ResponseDecodeError:
-        return None
-
-
-def _updated(
-    status: int,
-    id: str,
-    content: bytes,
-    parse: Callable[[object], _Record],
-) -> _Record | None:
-    if _blank(content):
-        return None
-    record = _response_record(content, parse)
-    if record is None or record.id != id:
-        raise errors.WriteResponseError(status, resource_id=id) from None
-    return record

@@ -1,94 +1,28 @@
-"""Read resources, local query validation and lazy pagination."""
+"""Account, category and tag resources: reads, lazy pagination and writes."""
 
 import builtins
-from collections.abc import Iterator, Sequence
-from typing import TYPE_CHECKING, Generic, TypeVar, cast
-from urllib.parse import quote
+from collections.abc import Callable, Iterator, Sequence
+from typing import Generic, Protocol, TypeVar, cast
 
 from . import errors
+from ._account_writes import AccountCreate, AccountCreated, AccountUpdate
+from ._category_tag_writes import (
+    CategoryCreate,
+    CategoryCreated,
+    CategoryUpdate,
+    TagCreate,
+    TagCreated,
+    TagUpdate,
+    _eligible,
+)
 from ._models import Account, Category, Tag, _parse_model, _ResourceModel
 from ._pagination import Page, _check_max_pages, _Paginator
+from ._params import _integer, _put, _query, _segment, _sequence, _text
 from ._sync import SyncCheckpoint, SyncRun, _scope_of
 from ._transport import _Transport, _WritePlan, _Written
-
-if TYPE_CHECKING:
-    from ._account_writes import AccountCreate, AccountCreated, AccountUpdate
-    from ._category_tag_writes import (
-        CategoryCreate,
-        CategoryCreated,
-        CategoryUpdate,
-        TagCreate,
-        TagCreated,
-        TagUpdate,
-    )
+from ._write_core import _created, _HasId, _Update, _updated
 
 _Model = TypeVar("_Model")
-
-
-def _integer(value: int, minimum: int, maximum: int | None = None) -> str:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError("Query integer required.")
-    if value < minimum or (maximum is not None and value > maximum):
-        raise ValueError("Query integer out of range.")
-    return str(value)
-
-
-def _text(
-    value: str | None, *, nonblank: bool = False, choices: tuple[str, ...] | None = None
-) -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise TypeError("Query string required.")
-    if (nonblank and not value.strip()) or (
-        choices is not None and value not in choices
-    ):
-        raise ValueError("Invalid query string.")
-    return value
-
-
-def _sequence(value: Sequence[str] | None) -> str | None:
-    if value is None:
-        return None
-    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
-        raise TypeError("Query sequence required.")
-    for element in value:
-        if not isinstance(element, str):
-            raise TypeError("Query sequence requires strings.")
-        if not element.strip() or "," in element:
-            raise ValueError("Invalid query sequence element.")
-    return ",".join(value)
-
-
-def _query(
-    page: int,
-    per_page: int,
-    since: str | None,
-    include_deleted: bool | None,
-    ids: Sequence[str] | None,
-) -> dict[str, str]:
-    params = {"page": _integer(page, 0), "per_page": _integer(per_page, 10, 500)}
-    _put(params, "since", _text(since, nonblank=True))
-    if include_deleted is not None:
-        if not isinstance(include_deleted, bool):
-            raise TypeError("include_deleted requires a boolean.")
-        params["include_deleted"] = "true" if include_deleted else "false"
-    _put(params, "ids", _sequence(ids))
-    return params
-
-
-def _segment(id: str) -> str:
-    """Validate a resource ID and encode it as exactly one path segment."""
-    if not isinstance(id, str):
-        raise TypeError("Resource ID must be a string.")
-    if not id.strip() or id in (".", ".."):
-        raise ValueError("Invalid resource ID.")
-    return quote(id, safe="")
-
-
-def _put(params: dict[str, str], key: str, value: str | None) -> None:
-    if value is not None:
-        params[key] = value
 
 
 _SYNC_IGNORE = frozenset({"since", "include_deleted", "from", "to"})
@@ -174,6 +108,11 @@ class _ReadResource(_ReadBase[_Model]):
 
 
 def _confirm_linked_effects(confirm: object) -> None:
+    """Strict deletes (accounts, categories, tags, budgets) need exactly True.
+
+    Entries differ on purpose: ``confirm_linked_effects`` there is an optional
+    bool, required only for half of a transfer (``_EntriesSpec._delete_plan``).
+    """
     if confirm is not True:
         raise ValueError("Linked effects must be explicitly confirmed.")
 
@@ -183,60 +122,88 @@ def _same_record(record_id: str, id: str) -> None:
         raise errors.ResponseDecodeError("Resource does not match request.") from None
 
 
-class _AccountsSpec(_ReadBase[Account]):
-    """Account queries and writes without I/O; the client classes add the sends."""
+class _Wired(Protocol):
+    def _wire(self) -> bytes: ...
 
-    def _create_plan(self, request: "AccountCreate") -> _WritePlan:
-        from ._account_writes import AccountCreate
 
-        if not isinstance(request, AccountCreate):
-            raise TypeError("Expected an AccountCreate request.")
-        return _WritePlan("POST", self._path, request._wire(), None)
+_Create = TypeVar("_Create", bound=_Wired)
+_Created = TypeVar("_Created")
+_Change = TypeVar("_Change", bound=_Update)
+_Record = TypeVar("_Record", bound=_HasId)
 
-    def _create_result(self, response: _Written) -> "AccountCreated":
-        from ._account_writes import AccountCreated
-        from ._category_tag_writes import _created
 
-        return AccountCreated(
+class _PlainWrites(_ReadBase[_Record], Generic[_Record, _Create, _Created, _Change]):
+    """Create, update and delete plans for accounts, categories and tags.
+
+    Driven by the class attributes below; ``_check_deletable`` refuses a
+    pre-read record that cannot be deleted. No I/O: the clients add the sends.
+    """
+
+    _create_type: type[_Create]
+    _create_error: str
+    _created_type: Callable[[str, _Record | None], _Created]
+    _update_type: type[_Change]
+    _update_error: str
+
+    def _check_deletable(self, record: _Record) -> None:
+        """Raise UnsupportedResourceError if ``record`` cannot be deleted."""
+
+    def _create_plan(self, request: _Create) -> _WritePlan:
+        if not isinstance(request, self._create_type):
+            raise TypeError(self._create_error)
+        return _WritePlan(method="POST", path=self._path, content=request._wire())
+
+    def _create_result(self, response: _Written) -> _Created:
+        return self._created_type(
             *_created(
                 response.status,
                 response.headers.get("Location"),
                 response.content,
-                "accounts",
+                self._path.lstrip("/"),
                 self._parse,
             )
         )
 
-    def _update_plan(self, request: "AccountUpdate") -> _WritePlan:
-        from ._account_writes import AccountUpdate
-
-        if not isinstance(request, AccountUpdate):
-            raise TypeError("Expected an AccountUpdate request.")
+    def _update_plan(self, request: _Change) -> _WritePlan:
+        if not isinstance(request, self._update_type):
+            raise TypeError(self._update_error)
         return _WritePlan(
-            "PUT",
-            self._member(request.id),
-            request._wire(),
-            None,
+            method="PUT",
+            path=self._member(request.id),
+            content=request._wire(),
             resource_id=request.id,
         )
 
-    def _update_result(
-        self, request: "AccountUpdate", response: _Written
-    ) -> Account | None:
-        from ._category_tag_writes import _updated
-
+    def _update_result(self, request: _Change, response: _Written) -> _Record | None:
         return _updated(response.status, request.id, response.content, self._parse)
 
     def _delete_check(self, confirm_linked_effects: bool) -> None:
         _confirm_linked_effects(confirm_linked_effects)
 
-    def _delete_plan(self, record: Account, id: str) -> _WritePlan:
+    def _delete_plan(self, record: _Record, id: str) -> _WritePlan:
         _same_record(record.id, id)
+        self._check_deletable(record)
+        return _WritePlan(
+            method="DELETE", path=self._member(id), content=None, resource_id=id
+        )
+
+
+class _AccountsSpec(
+    _PlainWrites[Account, AccountCreate, AccountCreated, AccountUpdate]
+):
+    """Account queries and writes without I/O; the client classes add the sends."""
+
+    _create_type = AccountCreate
+    _create_error = "Expected an AccountCreate request."
+    _created_type = AccountCreated
+    _update_type = AccountUpdate
+    _update_error = "Expected an AccountUpdate request."
+
+    def _check_deletable(self, record: Account) -> None:
         if record.deleted:
             raise errors.UnsupportedResourceError(
                 "Resource cannot be written."
             ) from None
-        return _WritePlan("DELETE", self._member(id), None, None, resource_id=id)
 
     def _sync_params(self, *, per_page: int) -> dict[str, str]:
         return self._params(per_page=per_page, include_deleted=True)
@@ -262,11 +229,11 @@ class _Accounts(_AccountsSpec, _ReadResource[Account]):
     def __init__(self, transport: _Transport) -> None:
         super().__init__(transport, "/accounts", Account)
 
-    def create(self, request: "AccountCreate") -> "AccountCreated":
+    def create(self, request: AccountCreate) -> AccountCreated:
         """Create an account; requires ``accounts:rw``."""
         return self._create_result(self._transport.write(self._create_plan(request)))
 
-    def update(self, request: "AccountUpdate") -> Account | None:
+    def update(self, request: AccountUpdate) -> Account | None:
         """Full update; requires ``accounts:rw``. Re-read after a conflict."""
         response = self._transport.write(self._update_plan(request))
         return self._update_result(request, response)
@@ -396,58 +363,19 @@ class _Accounts(_AccountsSpec, _ReadResource[Account]):
         )
 
 
-class _CategoriesSpec(_ReadBase[Category]):
+class _CategoriesSpec(
+    _PlainWrites[Category, CategoryCreate, CategoryCreated, CategoryUpdate]
+):
     """Category queries and writes without I/O; the client classes add the sends."""
 
-    def _create_plan(self, request: "CategoryCreate") -> _WritePlan:
-        from ._category_tag_writes import CategoryCreate
+    _create_type = CategoryCreate
+    _create_error = "Expected a CategoryCreate request."
+    _created_type = CategoryCreated
+    _update_type = CategoryUpdate
+    _update_error = "Expected a CategoryUpdate request."
 
-        if not isinstance(request, CategoryCreate):
-            raise TypeError("Expected a CategoryCreate request.")
-        return _WritePlan("POST", self._path, request._wire(), None)
-
-    def _create_result(self, response: _Written) -> "CategoryCreated":
-        from ._category_tag_writes import CategoryCreated, _created
-
-        return CategoryCreated(
-            *_created(
-                response.status,
-                response.headers.get("Location"),
-                response.content,
-                "categories",
-                self._parse,
-            )
-        )
-
-    def _update_plan(self, request: "CategoryUpdate") -> _WritePlan:
-        from ._category_tag_writes import CategoryUpdate
-
-        if not isinstance(request, CategoryUpdate):
-            raise TypeError("Expected a CategoryUpdate request.")
-        return _WritePlan(
-            "PUT",
-            self._member(request.id),
-            request._wire(),
-            None,
-            resource_id=request.id,
-        )
-
-    def _update_result(
-        self, request: "CategoryUpdate", response: _Written
-    ) -> Category | None:
-        from ._category_tag_writes import _updated
-
-        return _updated(response.status, request.id, response.content, self._parse)
-
-    def _delete_check(self, confirm_linked_effects: bool) -> None:
-        _confirm_linked_effects(confirm_linked_effects)
-
-    def _delete_plan(self, record: Category, id: str) -> _WritePlan:
-        from ._category_tag_writes import _eligible
-
-        _same_record(record.id, id)
+    def _check_deletable(self, record: Category) -> None:
         _eligible(record)
-        return _WritePlan("DELETE", self._member(id), None, None, resource_id=id)
 
     def _sync_params(self, *, per_page: int) -> dict[str, str]:
         return self._params(per_page=per_page, include_deleted=True)
@@ -473,11 +401,11 @@ class _Categories(_CategoriesSpec, _ReadResource[Category]):
     def __init__(self, transport: _Transport) -> None:
         super().__init__(transport, "/categories", Category)
 
-    def create(self, request: "CategoryCreate") -> "CategoryCreated":
+    def create(self, request: CategoryCreate) -> CategoryCreated:
         """Create a category; requires ``categories:rw``."""
         return self._create_result(self._transport.write(self._create_plan(request)))
 
-    def update(self, request: "CategoryUpdate") -> Category | None:
+    def update(self, request: CategoryUpdate) -> Category | None:
         """Full update; requires ``categories:rw``. Re-read after a conflict."""
         response = self._transport.write(self._update_plan(request))
         return self._update_result(request, response)
@@ -612,56 +540,17 @@ class _Categories(_CategoriesSpec, _ReadResource[Category]):
         )
 
 
-class _TagsSpec(_ReadBase[Tag]):
+class _TagsSpec(_PlainWrites[Tag, TagCreate, TagCreated, TagUpdate]):
     """Tag queries and writes without I/O; the client classes add the sends."""
 
-    def _create_plan(self, request: "TagCreate") -> _WritePlan:
-        from ._category_tag_writes import TagCreate
+    _create_type = TagCreate
+    _create_error = "Expected a TagCreate request."
+    _created_type = TagCreated
+    _update_type = TagUpdate
+    _update_error = "Expected a TagUpdate request."
 
-        if not isinstance(request, TagCreate):
-            raise TypeError("Expected a TagCreate request.")
-        return _WritePlan("POST", self._path, request._wire(), None)
-
-    def _create_result(self, response: _Written) -> "TagCreated":
-        from ._category_tag_writes import TagCreated, _created
-
-        return TagCreated(
-            *_created(
-                response.status,
-                response.headers.get("Location"),
-                response.content,
-                "tags",
-                self._parse,
-            )
-        )
-
-    def _update_plan(self, request: "TagUpdate") -> _WritePlan:
-        from ._category_tag_writes import TagUpdate
-
-        if not isinstance(request, TagUpdate):
-            raise TypeError("Expected a TagUpdate request.")
-        return _WritePlan(
-            "PUT",
-            self._member(request.id),
-            request._wire(),
-            None,
-            resource_id=request.id,
-        )
-
-    def _update_result(self, request: "TagUpdate", response: _Written) -> Tag | None:
-        from ._category_tag_writes import _updated
-
-        return _updated(response.status, request.id, response.content, self._parse)
-
-    def _delete_check(self, confirm_linked_effects: bool) -> None:
-        _confirm_linked_effects(confirm_linked_effects)
-
-    def _delete_plan(self, record: Tag, id: str) -> _WritePlan:
-        from ._category_tag_writes import _eligible
-
-        _same_record(record.id, id)
+    def _check_deletable(self, record: Tag) -> None:
         _eligible(record)
-        return _WritePlan("DELETE", self._member(id), None, None, resource_id=id)
 
     def _sync_params(self, *, per_page: int) -> dict[str, str]:
         return self._params(per_page=per_page, include_deleted=True)
@@ -698,11 +587,11 @@ class _Tags(_TagsSpec, _ReadResource[Tag]):
     def __init__(self, transport: _Transport) -> None:
         super().__init__(transport, "/tags", Tag)
 
-    def create(self, request: "TagCreate") -> "TagCreated":
+    def create(self, request: TagCreate) -> TagCreated:
         """Create a tag; requires ``tags:rw``."""
         return self._create_result(self._transport.write(self._create_plan(request)))
 
-    def update(self, request: "TagUpdate") -> Tag | None:
+    def update(self, request: TagUpdate) -> Tag | None:
         """Full update; requires ``tags:rw``. Re-read after a conflict."""
         response = self._transport.write(self._update_plan(request))
         return self._update_result(request, response)

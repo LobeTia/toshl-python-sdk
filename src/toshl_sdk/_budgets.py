@@ -1,4 +1,4 @@
-"""Read-only budgets, budget history, currencies and the user summary."""
+"""Budgets (reads and writes) and budget history."""
 
 import builtins
 import datetime
@@ -7,20 +7,17 @@ from collections.abc import Iterator, Sequence
 from ._budget_models import (
     Budget,
     BudgetHistory,
-    Summary,
-    SupportedCurrency,
     _parse_budget,
-    _parse_currencies,
     _parse_history,
-    _parse_summary,
 )
 from ._budget_writes import BudgetCreate, BudgetCreated, BudgetUpdate, _scope
-from ._category_tag_writes import _created, _updated
 from ._entries import _day, _filter
 from ._pagination import Page, _check_max_pages, _Paginator
-from ._resources import _put, _query, _ReadBase, _ReadResource, _segment, _text
+from ._params import _put, _query, _segment, _text
+from ._resources import _confirm_linked_effects, _ReadBase, _ReadResource
 from ._sync import SyncCheckpoint, SyncRun
 from ._transport import _Transport, _WritePlan, _Written
+from ._write_core import _created, _updated
 
 
 def _flag(value: bool | None) -> str | None:
@@ -58,7 +55,7 @@ class _BudgetsSpec(_ReadBase[Budget]):
     def _create_plan(self, request: BudgetCreate) -> _WritePlan:
         if not isinstance(request, BudgetCreate):
             raise TypeError("Expected a BudgetCreate request.")
-        return _WritePlan("POST", self._path, request._wire(), None)
+        return _WritePlan(method="POST", path=self._path, content=request._wire())
 
     def _create_result(self, response: _Written) -> BudgetCreated:
         return BudgetCreated(
@@ -76,10 +73,9 @@ class _BudgetsSpec(_ReadBase[Budget]):
             raise TypeError("Expected a BudgetUpdate request.")
         picked = _scope(request, scope)
         return _WritePlan(
-            "PUT",
-            self._member(request.id),
-            request._wire(),
-            None,
+            method="PUT",
+            path=self._member(request.id),
+            content=request._wire(),
             resource_id=request.id,
             params={"update": picked},
         )
@@ -90,9 +86,10 @@ class _BudgetsSpec(_ReadBase[Budget]):
         return _updated(response.status, request.id, response.content, self._parse)
 
     def _delete_plan(self, id: str, confirm_linked_effects: bool) -> _WritePlan:
-        if confirm_linked_effects is not True:
-            raise ValueError("Linked effects must be explicitly confirmed.")
-        return _WritePlan("DELETE", self._member(id), None, None, resource_id=id)
+        _confirm_linked_effects(confirm_linked_effects)
+        return _WritePlan(
+            method="DELETE", path=self._member(id), content=None, resource_id=id
+        )
 
     def _params(
         self,
@@ -431,114 +428,3 @@ class _BudgetHistory(_HistorySpec):
     ) -> _Paginator[BudgetHistory]:
         path, params = self._request(budget_id, to_date, from_date, page, per_page)
         return _Paginator(self._transport, path, params, _parse_history)
-
-
-class _CurrenciesSpec:
-    """Currency queries without I/O."""
-
-    def _params(
-        self,
-        *,
-        currencies: Sequence[str] | None = None,
-        since: str | None = None,
-        types: str | None = None,
-    ) -> dict[str, str]:
-        params: dict[str, str] = {}
-        _put(params, "currencies", _filter(currencies))
-        _put(params, "since", _text(since, nonblank=True))
-        _put(
-            params,
-            "types",
-            _text(types, choices=("fiat", "commodity", "crypto", "deprecated")),
-        )
-        return params
-
-
-class _Currencies(_CurrenciesSpec):
-    """Supported currencies; requires Toshl permission ``entries:r``."""
-
-    def __init__(self, transport: _Transport) -> None:
-        self._transport = transport
-
-    def list(
-        self,
-        *,
-        currencies: Sequence[str] | None = None,
-        since: str | None = None,
-        types: str | None = None,
-    ) -> builtins.list[SupportedCurrency]:
-        """Read all supported currencies; requires ``entries:r``. Not paginated."""
-        params = self._params(currencies=currencies, since=since, types=types)
-        return _parse_currencies(self._transport.get("/currencies", params))
-
-
-class _SummarySpec:
-    """Summary queries without I/O."""
-
-    def _params(
-        self,
-        *,
-        from_date: datetime.date,
-        to_date: datetime.date,
-        currency: str | None = None,
-        accounts: Sequence[str] | None = None,
-        categories: Sequence[str] | None = None,
-        tags: Sequence[str] | None = None,
-        locations: Sequence[str] | None = None,
-        exclude_categories: Sequence[str] | None = None,
-        exclude_tags: Sequence[str] | None = None,
-        exclude_locations: Sequence[str] | None = None,
-        search: str | None = None,
-    ) -> dict[str, str]:
-        params = _range(from_date, to_date)
-        _put(params, "currency", _text(currency, nonblank=True))
-        _put(params, "accounts", _filter(accounts))
-        _put(params, "categories", _filter(categories))
-        _put(params, "tags", _filter(tags))
-        _put(params, "locations", _filter(locations))
-        _put(params, "!categories", _filter(exclude_categories))
-        _put(params, "!tags", _filter(exclude_tags))
-        _put(params, "!locations", _filter(exclude_locations))
-        _put(params, "search", _text(search))
-        return params
-
-
-class _Summary(_SummarySpec):
-    """Summary of a date range; requires ``entries:r``, ``budgets:r``, ``accounts:r``."""
-
-    def __init__(self, transport: _Transport) -> None:
-        self._transport = transport
-
-    def get(
-        self,
-        *,
-        from_date: datetime.date,
-        to_date: datetime.date,
-        currency: str | None = None,
-        accounts: Sequence[str] | None = None,
-        categories: Sequence[str] | None = None,
-        tags: Sequence[str] | None = None,
-        locations: Sequence[str] | None = None,
-        exclude_categories: Sequence[str] | None = None,
-        exclude_tags: Sequence[str] | None = None,
-        exclude_locations: Sequence[str] | None = None,
-        search: str | None = None,
-    ) -> Summary:
-        """Read GET /me/summary; needs ``entries:r``, ``budgets:r``, ``accounts:r``.
-
-        ``currency`` only asks the server to compute; the SDK converts nothing.
-        """
-        params = self._params(
-            from_date=from_date,
-            to_date=to_date,
-            currency=currency,
-            accounts=accounts,
-            categories=categories,
-            tags=tags,
-            locations=locations,
-            exclude_categories=exclude_categories,
-            exclude_tags=exclude_tags,
-            exclude_locations=exclude_locations,
-            search=search,
-        )
-        return _parse_summary(self._transport.get("/me/summary", params))

@@ -10,21 +10,14 @@ from ._entry_writes import (
     EntryCreate,
     EntryCreated,
     EntryUpdate,
-    _parse_created,
-    _parse_updated,
     _scope,
 )
 from ._pagination import Page
-from ._resources import (
-    _put,
-    _query,
-    _ReadBase,
-    _ReadResource,
-    _sequence,
-    _text,
-)
+from ._params import _put, _query, _sequence, _text
+from ._resources import _ReadBase, _ReadResource
 from ._sync import SyncCheckpoint, SyncRun
 from ._transport import _Transport, _WritePlan, _Written
+from ._write_core import _created, _updated
 
 
 def _day(value: datetime.date) -> str:
@@ -73,11 +66,17 @@ class _EntriesSpec(_ReadBase[Entry]):
     def _create_plan(self, request: EntryCreate) -> _WritePlan:
         if not isinstance(request, EntryCreate):
             raise TypeError("create requires an EntryCreate.")
-        return _WritePlan("POST", self._path, request._wire(), None)
+        return _WritePlan(method="POST", path=self._path, content=request._wire())
 
     def _create_result(self, written: _Written) -> EntryCreated:
-        return _parse_created(
-            written.status, written.headers.get("Location"), written.content
+        return EntryCreated(
+            *_created(
+                written.status,
+                written.headers.get("Location"),
+                written.content,
+                "entries",
+                _parse_entry,
+            )
         )
 
     def _update_plan(
@@ -114,16 +113,27 @@ class _EntriesSpec(_ReadBase[Entry]):
         if checked is not None:
             params["update"] = checked
         return _WritePlan(
-            "PUT", self._member(request.id), request._wire(), request.id, params=params
+            method="PUT",
+            path=self._member(request.id),
+            content=request._wire(),
+            entry_id=request.id,
+            params=params,
         )
 
     def _update_result(self, request: EntryUpdate, written: _Written) -> Entry | None:
-        return _parse_updated(written.status, request.id, written.content)
+        return _updated(
+            written.status, request.id, written.content, _parse_entry, entry=True
+        )
 
     def _delete_check(
         self, scope: str | None, confirm_linked_effects: bool
     ) -> str | None:
-        """Validate a delete before its pre-read; returns the checked scope."""
+        """Validate a delete before its pre-read; returns the checked scope.
+
+        Unlike the strict deletes (``_confirm_linked_effects``), an entry delete
+        takes any bool here: confirmation is required only once the pre-read
+        shows a transfer, in ``_delete_plan``.
+        """
         checked = _scope(scope)
         if not isinstance(confirm_linked_effects, bool):
             raise TypeError("confirm_linked_effects must be a bool.")
@@ -143,7 +153,13 @@ class _EntriesSpec(_ReadBase[Entry]):
                 "Deleting a transfer needs confirm_linked_effects=True."
             ) from None
         params = None if checked is None else {"delete": checked}
-        return _WritePlan("DELETE", self._member(id), None, id, params=params)
+        return _WritePlan(
+            method="DELETE",
+            path=self._member(id),
+            content=None,
+            entry_id=id,
+            params=params,
+        )
 
     def _params(
         self,
