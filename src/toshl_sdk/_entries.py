@@ -66,7 +66,7 @@ class _EntriesSpec(_ReadBase[Entry]):
     def _create_plan(self, request: EntryCreate) -> _WritePlan:
         if not isinstance(request, EntryCreate):
             raise TypeError("create requires an EntryCreate.")
-        return _WritePlan("POST", self._path, request._wire(), None)
+        return _WritePlan(method="POST", path=self._path, content=request._wire())
 
     def _create_result(self, written: _Written) -> EntryCreated:
         return EntryCreated(
@@ -113,7 +113,11 @@ class _EntriesSpec(_ReadBase[Entry]):
         if checked is not None:
             params["update"] = checked
         return _WritePlan(
-            "PUT", self._member(request.id), request._wire(), request.id, params=params
+            method="PUT",
+            path=self._member(request.id),
+            content=request._wire(),
+            entry_id=request.id,
+            params=params,
         )
 
     def _update_result(self, request: EntryUpdate, written: _Written) -> Entry | None:
@@ -149,7 +153,13 @@ class _EntriesSpec(_ReadBase[Entry]):
                 "Deleting a transfer needs confirm_linked_effects=True."
             ) from None
         params = None if checked is None else {"delete": checked}
-        return _WritePlan("DELETE", self._member(id), None, id, params=params)
+        return _WritePlan(
+            method="DELETE",
+            path=self._member(id),
+            content=None,
+            entry_id=id,
+            params=params,
+        )
 
     def _params(
         self,

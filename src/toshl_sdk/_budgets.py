@@ -55,7 +55,7 @@ class _BudgetsSpec(_ReadBase[Budget]):
     def _create_plan(self, request: BudgetCreate) -> _WritePlan:
         if not isinstance(request, BudgetCreate):
             raise TypeError("Expected a BudgetCreate request.")
-        return _WritePlan("POST", self._path, request._wire(), None)
+        return _WritePlan(method="POST", path=self._path, content=request._wire())
 
     def _create_result(self, response: _Written) -> BudgetCreated:
         return BudgetCreated(
@@ -73,10 +73,9 @@ class _BudgetsSpec(_ReadBase[Budget]):
             raise TypeError("Expected a BudgetUpdate request.")
         picked = _scope(request, scope)
         return _WritePlan(
-            "PUT",
-            self._member(request.id),
-            request._wire(),
-            None,
+            method="PUT",
+            path=self._member(request.id),
+            content=request._wire(),
             resource_id=request.id,
             params={"update": picked},
         )
@@ -88,7 +87,9 @@ class _BudgetsSpec(_ReadBase[Budget]):
 
     def _delete_plan(self, id: str, confirm_linked_effects: bool) -> _WritePlan:
         _confirm_linked_effects(confirm_linked_effects)
-        return _WritePlan("DELETE", self._member(id), None, None, resource_id=id)
+        return _WritePlan(
+            method="DELETE", path=self._member(id), content=None, resource_id=id
+        )
 
     def _params(
         self,
