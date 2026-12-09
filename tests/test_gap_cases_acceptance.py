@@ -106,3 +106,36 @@ def test_zero_initial_backoff_never_sleeps_even_past_float_range():
         client.me.get()
     assert len(wire.requests) == retries + 1
     assert sleeps == [0.0] * retries
+
+
+# TEST-6: a checkpoint with a single bad member is rejected whole.
+
+GOOD = {
+    "version": 1,
+    "resource": "entries",
+    "scope": [["from", "2026-01-01"], ["to", "2026-01-31"]],
+    "value": "2026-02-01 00:00:00",
+}
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        [["from", "2026-01-01"], ["to", 31]],
+        [["from", "2026-01-01"], ["to"]],
+        [["from", "2026-01-01"], ["to", "2026-01-31", "x"]],
+        [["from", "2026-01-01"], "to"],
+        [["from", "2026-01-01"], [None, "2026-01-31"]],
+    ],
+    ids=["int-value", "short", "long", "not-a-pair", "null-key"],
+)
+def test_checkpoint_with_one_bad_scope_member_is_rejected(scope):
+    assert sdk.SyncCheckpoint.from_json(json.dumps(GOOD)).resource == "entries"
+    with pytest.raises(ValueError):
+        sdk.SyncCheckpoint.from_json(json.dumps({**GOOD, "scope": scope}))
+
+
+@pytest.mark.parametrize("key", ["resource", "value"])
+def test_checkpoint_with_one_bad_scalar_member_is_rejected(key):
+    with pytest.raises(ValueError):
+        sdk.SyncCheckpoint.from_json(json.dumps({**GOOD, key: 1}))
