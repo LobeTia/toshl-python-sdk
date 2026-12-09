@@ -1,0 +1,67 @@
+name: Mutation testing
+# Advisory, weekly and on demand. Runs mutmut on src/toshl_sdk against the
+# approved acceptance tests and publishes the surviving mutants. Never a merge
+# gate and never on pull_request. The workflow is read-only and opens no
+# issues: surviving mutants are triaged into test issues by hand.
+on:
+  schedule:
+    - cron: '0 6 * * 3'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: sdk-mutation
+  cancel-in-progress: false
+jobs:
+  mutmut:
+    name: mutmut
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Install the package and the pinned tools
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install -q --disable-pip-version-check \
+            -r .github/mutation-requirements.txt .
+      - name: Use the approved acceptance tests
+        run: |
+          set -euo pipefail
+          pin="$(tr -d '[:space:]' < .github/acceptance-test-commit)"
+          test -n "$pin"
+          rm -rf tests
+          git archive "$pin" tests | tar -x
+      - name: Run mutmut
+        # Same test semantics as scripts/validate.sh: plugin autoload off,
+        # pytest-socket loaded explicitly, sockets disabled (see [tool.mutmut]).
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+          PYTHONPATH: ${{ github.workspace }}/.github/mutation
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/venv/bin/mutmut" run --max-children "$(nproc)"
+      - name: Summarize and collect results
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p mutation-results
+          mutmut="$RUNNER_TEMP/venv/bin/mutmut"
+          "$mutmut" results --all true > mutation-results/results.txt
+          "$mutmut" export-cicd-stats
+          cp mutants/mutmut-cicd-stats.json mutation-results/
+          python scripts/mutation_summary.py mutation-results/results.txt \
+            mutation-results/mutmut-cicd-stats.json mutation-results/survivors.diff \
+            "$mutmut" | tee -a "$GITHUB_STEP_SUMMARY" > mutation-results/summary.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-results
+          path: mutation-results/
+          if-no-files-found: warn
