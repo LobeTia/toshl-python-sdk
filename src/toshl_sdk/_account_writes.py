@@ -5,12 +5,18 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Self
 
-from . import errors
 from ._category_tag_writes import _name
 from ._entry_writes import _KEEP, _amount, _code, _Missing
-from ._models import Account, Currency
+from ._models import Account
 from ._params import _segment
-from ._write_core import _body, _custom, _tree, _Update
+from ._write_core import (
+    _body,
+    _currency_fields,
+    _custom,
+    _tree,
+    _unsupported,
+    _Update,
+)
 
 _TYPES = (
     "custom",
@@ -24,6 +30,7 @@ _TYPES = (
 # Extra keys of a read account that are known but never sent back.
 _NEVER_SENT = frozenset({"review", "recalculated", "avg", "daily_sum_median", "median"})
 # Extra keys of a read account that are sent back, raw.
+_LACKS = "Account lacks a required field."
 _RAW_KEYS = (
     "name_override",
     "order",
@@ -52,10 +59,6 @@ def _parent(value: object) -> str | None:
     if not value.strip():
         raise ValueError("Parent must not be blank.")
     return value
-
-
-def _unsupported(message: str) -> errors.UnsupportedResourceError:
-    return errors.UnsupportedResourceError(message)
 
 
 @dataclass(frozen=True, kw_only=True, repr=False)
@@ -105,20 +108,6 @@ class AccountCreated:
 
     id: str
     account: Account | None = None
-
-
-def _currency_fields(currency: Currency) -> dict[str, object]:
-    if not isinstance(currency.code, str):
-        raise _unsupported("Account lacks a required field.") from None
-    fields: dict[str, object] = {"code": currency.code}
-    if currency.rate is not None:
-        fields["rate"] = _tree(currency.rate)
-    if currency.fixed is not None:
-        fields["fixed"] = currency.fixed
-    copied = _tree(dict(currency.extra))
-    assert isinstance(copied, dict)
-    fields.update(copied)
-    return fields
 
 
 def _connection(value: object) -> object:
@@ -179,11 +168,11 @@ class AccountUpdate(_Update):
         if isinstance(currency, _Missing):
             if account.currency is None:
                 raise _unsupported("Account lacks a required field.") from None
-            fields["currency"] = _currency_fields(account.currency)
+            fields["currency"] = _currency_fields(account.currency, _LACKS)
         else:
             code = _code(currency)
             if account.currency is not None and account.currency.code == code:
-                fields["currency"] = _currency_fields(account.currency)
+                fields["currency"] = _currency_fields(account.currency, _LACKS)
             else:
                 fields["currency"] = {"code": code}
         picked_type = account.type if isinstance(type, _Missing) else type

@@ -14,11 +14,12 @@ from typing import Self
 
 from . import errors
 from ._entry_models import Entry, EntryRepeat, EntryTransaction
-from ._models import Currency
 from ._params import _segment, _sequence
-from ._write_core import _body, _custom, _tree
+from ._write_core import _body, _currency_fields, _custom, _tree, _unsupported
 
 _LIMIT = Decimal(10**15)
+_ENTRY = errors.UnsupportedEntryError
+_LACKS = "Entry lacks a required field."
 _CURRENCY = re.compile(r"[A-Z0-9_]{2,10}")
 _MAX_DESC = 255
 # Extra keys of a read entry that are sent back on update, raw.
@@ -304,10 +305,6 @@ class EntryCreated:
     entry: Entry | None = None
 
 
-def _unsupported(message: str) -> errors.UnsupportedEntryError:
-    return errors.UnsupportedEntryError(message)
-
-
 def _scalar(value: object, kind: type) -> object:
     if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
         raise TypeError("Entry field has an unexpected type.")
@@ -320,15 +317,6 @@ def _nested(known: dict[str, object], extra: Mapping[str, object]) -> dict[str, 
     assert isinstance(copied, dict)
     fields.update(copied)
     return fields
-
-
-def _currency_fields(currency: Currency) -> dict[str, object]:
-    if not isinstance(currency.code, str):
-        raise _unsupported("Entry lacks a required field.") from None
-    return _nested(
-        {"code": currency.code, "rate": currency.rate, "fixed": currency.fixed},
-        currency.extra,
-    )
 
 
 def _images(value: object) -> object:
@@ -345,9 +333,9 @@ def _images(value: object) -> object:
 
 def _repeat_fields(repeat: EntryRepeat) -> dict[str, object]:
     if repeat.start is None or repeat.frequency is None or repeat.interval is None:
-        raise _unsupported("Repeat lacks a required field.") from None
+        raise _unsupported("Repeat lacks a required field.", _ENTRY) from None
     if any(key not in _REPEAT_SENT + _REPEAT_DROPPED for key in repeat.extra):
-        raise _unsupported("Repeat has fields this SDK cannot send.") from None
+        raise _unsupported("Repeat has fields this SDK cannot send.", _ENTRY) from None
     known: dict[str, object] = {
         "id": None if repeat.id is None else _scalar(repeat.id, str),
         "start": datetime.date.isoformat(_day(repeat.start)),
@@ -370,13 +358,13 @@ def _repeat_fields(repeat: EntryRepeat) -> dict[str, object]:
 def _transaction_fields(item: EntryTransaction) -> dict[str, object]:
     if item.account is None or item.currency is None or item.extra:
         raise _unsupported(
-            "Transfer lacks or has fields this SDK cannot send."
+            "Transfer lacks or has fields this SDK cannot send.", _ENTRY
         ) from None
     known: dict[str, object] = {
         "id": None if item.id is None else _scalar(item.id, str),
         "account": _scalar(item.account, str),
         "amount": None if item.amount is None else _scalar(item.amount, Decimal),
-        "currency": _currency_fields(item.currency),
+        "currency": _currency_fields(item.currency, _LACKS, _ENTRY),
     }
     return _nested(known, {})
 
@@ -443,11 +431,13 @@ class EntryUpdate:
             raise TypeError("Entry required.")
         _segment(entry.id)
         if entry.deleted:
-            raise _unsupported("Deleted entries cannot be updated.") from None
+            raise _unsupported("Deleted entries cannot be updated.", _ENTRY) from None
         if not isinstance(entry.modified, str) or not entry.modified.strip():
-            raise _unsupported("Entry has no modified value.") from None
+            raise _unsupported("Entry has no modified value.", _ENTRY) from None
         if any(key not in _RAW_KEYS for key in entry.extra):
-            raise _unsupported("Entry has fields this SDK cannot send.") from None
+            raise _unsupported(
+                "Entry has fields this SDK cannot send.", _ENTRY
+            ) from None
         for name, value in (
             ("amount", amount),
             ("currency", currency),
@@ -516,7 +506,7 @@ class EntryUpdate:
         if not isinstance(change, _Missing):
             return _amount(change)
         if entry.amount is None:
-            raise _unsupported("Entry lacks a required field.") from None
+            raise _unsupported(_LACKS, _ENTRY) from None
         return _tree(_scalar(entry.amount, Decimal))
 
     @staticmethod
@@ -524,18 +514,18 @@ class EntryUpdate:
         if not isinstance(change, _Missing):
             code = _code(change)
             if entry.currency is not None and entry.currency.code == code:
-                return _currency_fields(entry.currency)
+                return _currency_fields(entry.currency, _LACKS, _ENTRY)
             return {"code": code}
         if entry.currency is None:
-            raise _unsupported("Entry lacks a required field.") from None
-        return _currency_fields(entry.currency)
+            raise _unsupported(_LACKS, _ENTRY) from None
+        return _currency_fields(entry.currency, _LACKS, _ENTRY)
 
     @staticmethod
     def _pick_date(entry: Entry, change: datetime.date | None | _Missing) -> object:
         if not isinstance(change, _Missing):
             return datetime.date.isoformat(_day(change))
         if entry.date is None:
-            raise _unsupported("Entry lacks a required field.") from None
+            raise _unsupported(_LACKS, _ENTRY) from None
         return datetime.date.isoformat(_day(entry.date))
 
     @staticmethod
@@ -543,7 +533,7 @@ class EntryUpdate:
         if not isinstance(change, _Missing):
             return _name(change)
         if read is None:
-            raise _unsupported("Entry lacks a required field.") from None
+            raise _unsupported(_LACKS, _ENTRY) from None
         return _scalar(read, str)
 
     def _has_repeat(self) -> bool:

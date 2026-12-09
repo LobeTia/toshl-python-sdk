@@ -7,13 +7,18 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Self
 
-from . import errors
 from ._budget_models import Budget, BudgetRecurrence
 from ._category_tag_writes import _name
 from ._entry_writes import _KEEP, _amount, _code, _day, _Missing, _tags
-from ._models import Currency
 from ._params import _segment
-from ._write_core import _body, _custom, _tree, _Update
+from ._write_core import (
+    _body,
+    _currency_fields,
+    _custom,
+    _tree,
+    _unsupported,
+    _Update,
+)
 
 _TYPES = ("regular", "delta", "percent")
 _FREQUENCIES = ("one-time", "daily", "weekly", "monthly", "yearly")
@@ -33,10 +38,6 @@ _FILTERS = (
     ("exclude_categories", "!categories"),
     ("exclude_accounts", "!accounts"),
 )
-
-
-def _unsupported(message: str) -> errors.UnsupportedResourceError:
-    return errors.UnsupportedResourceError(message)
 
 
 def _type(value: object) -> str:
@@ -233,18 +234,6 @@ class BudgetCreated:
     budget: Budget | None = None
 
 
-def _currency_fields(currency: Currency) -> dict[str, object]:
-    fields: dict[str, object] = {"code": currency.code}
-    if currency.rate is not None:
-        fields["rate"] = _tree(currency.rate)
-    if currency.fixed is not None:
-        fields["fixed"] = currency.fixed
-    copied = _tree(dict(currency.extra))
-    assert isinstance(copied, dict)
-    fields.update(copied)
-    return fields
-
-
 def _recurrence_fields(recurrence: BudgetRecurrence) -> dict[str, object]:
     fields: dict[str, object] = {}
     for key in ("frequency", "interval", "start", "end"):
@@ -334,11 +323,11 @@ class BudgetUpdate(_Update):
         if isinstance(currency, _Missing):
             if budget.currency is None or not isinstance(budget.currency.code, str):
                 raise _unsupported("Budget lacks a required field.") from None
-            fields["currency"] = _currency_fields(budget.currency)
+            fields["currency"] = _currency_fields(budget.currency, None)
         else:
             code = _code(currency)
             if budget.currency is not None and budget.currency.code == code:
-                fields["currency"] = _currency_fields(budget.currency)
+                fields["currency"] = _currency_fields(budget.currency, None)
             else:
                 fields["currency"] = {"code": code}
                 changed = True

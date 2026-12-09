@@ -14,6 +14,7 @@ from urllib.parse import unquote
 
 from . import errors
 from ._json import _decode
+from ._models import Currency
 
 _LOCATION_SEGMENT = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@%-]+")
 _JSON_SPACE = b" \t\r\n"
@@ -97,6 +98,39 @@ def _body(fields: dict[str, object]) -> bytes:
         return _encode(fields).encode("ascii")
     except RecursionError:
         raise ValueError("Request is nested too deeply.") from None
+
+
+# Read records sent back
+
+
+def _unsupported(
+    message: str, error: type[errors.ToshlError] = errors.UnsupportedResourceError
+) -> errors.ToshlError:
+    """The refusal raised, sending nothing, for a record this SDK cannot write."""
+    return error(message)
+
+
+def _currency_fields(
+    currency: Currency,
+    lacking: str | None,
+    error: type[errors.ToshlError] = errors.UnsupportedResourceError,
+) -> dict[str, object]:
+    """A read currency sent back: code, rate, fixed and unknown keys.
+
+    ``lacking`` is the refusal message when the code is not a string; None
+    skips that check (budgets check the code before calling).
+    """
+    if lacking is not None and not isinstance(currency.code, str):
+        raise _unsupported(lacking, error) from None
+    fields: dict[str, object] = {"code": currency.code}
+    if currency.rate is not None:
+        fields["rate"] = _tree(currency.rate)
+    if currency.fixed is not None:
+        fields["fixed"] = currency.fixed
+    copied = _tree(dict(currency.extra))
+    assert isinstance(copied, dict)
+    fields.update(copied)
+    return fields
 
 
 # Update requests
