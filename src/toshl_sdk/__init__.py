@@ -10,6 +10,12 @@ from ._budget_models import (
     SummaryTotals,
     SupportedCurrency,
 )
+from ._budget_writes import (
+    BudgetCreate,
+    BudgetCreated,
+    BudgetRecurrenceSpec,
+    BudgetUpdate,
+)
 from ._category_tag_writes import (
     CategoryCreate,
     CategoryCreated,
@@ -40,8 +46,12 @@ __all__ = [
     "AccountCreated",
     "AccountUpdate",
     "Budget",
+    "BudgetCreate",
+    "BudgetCreated",
     "BudgetHistory",
     "BudgetRecurrence",
+    "BudgetRecurrenceSpec",
+    "BudgetUpdate",
     "Category",
     "CategoryCreate",
     "CategoryCreated",

@@ -176,6 +176,7 @@ class _Transport:
         entry_id: str | None,
         *,
         resource_id: str | None = None,
+        params: dict[str, str] | None = None,
     ) -> _Written:
         """Send one write request: never retried, never slept on.
 
@@ -183,7 +184,7 @@ class _Transport:
         prove the request was not sent raise the read-path transport errors;
         any other transport failure raises ``WriteOutcomeUnknown``.
         """
-        request = self._request(method, path, None, content)
+        request = self._request(method, path, params, content)
         response = self._send(request, (method, entry_id, resource_id))
         try:
             self.rate_limit = _parse_rate_limit(response.headers)

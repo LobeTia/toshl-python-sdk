@@ -14,6 +14,8 @@ from ._budget_models import (
     _parse_history,
     _parse_summary,
 )
+from ._budget_writes import BudgetCreate, BudgetCreated, BudgetUpdate, _scope
+from ._category_tag_writes import _created, _updated
 from ._entries import _day, _filter
 from ._pagination import Page, _check_max_pages, _Paginator
 from ._resources import _put, _query, _ReadResource, _segment, _text
@@ -45,6 +47,63 @@ class _Budgets(_ReadResource[Budget]):
 
     def _parse(self, data: object) -> Budget:
         return _parse_budget(data)
+
+    def create(self, request: BudgetCreate) -> BudgetCreated:
+        """Create a budget; requires ``budgets:rw``.
+
+        Sends exactly one POST and never retries. A 403 can mean a second
+        general monthly budget or a third budget on a free account.
+        """
+        if not isinstance(request, BudgetCreate):
+            raise TypeError("Expected a BudgetCreate request.")
+        response = self._transport.write("POST", self._path, request._wire(), None)
+        return BudgetCreated(
+            *_created(
+                response.status,
+                response.headers.get("Location"),
+                response.content,
+                "budgets",
+                self._parse,
+            )
+        )
+
+    def update(self, request: BudgetUpdate, *, scope: str) -> Budget | None:
+        """Full update; requires ``budgets:rw``. Re-read after a conflict.
+
+        ``scope`` is ``"one"``, ``"tail"`` or ``"all"`` and is always sent as
+        ``update=<scope>``; it has no default. A currency change needs
+        ``"all"``. Toshl warns that some changes to past or future budgets can
+        be lost.
+        """
+        if not isinstance(request, BudgetUpdate):
+            raise TypeError("Expected a BudgetUpdate request.")
+        picked = _scope(request, scope)
+        response = self._transport.write(
+            "PUT",
+            self._path + "/" + _segment(request.id),
+            request._wire(),
+            None,
+            resource_id=request.id,
+            params={"update": picked},
+        )
+        return _updated(response.status, request.id, response.content, self._parse)
+
+    def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
+        """Delete a budget; requires ``budgets:rw``.
+
+        Sends one DELETE with no pre-read. Related data updates asynchronously,
+        and which iterations of a recurring budget go is undocumented.
+        Explicit confirmation acknowledges these effects.
+        """
+        if confirm_linked_effects is not True:
+            raise ValueError("Linked effects must be explicitly confirmed.")
+        self._transport.write(
+            "DELETE",
+            self._path + "/" + _segment(id),
+            None,
+            None,
+            resource_id=id,
+        )
 
     def get(self, id: str) -> Budget:
         """Read one budget; requires ``budgets:r``. ID is a literal segment."""
