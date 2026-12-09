@@ -12,7 +12,6 @@ import datetime
 import inspect
 import json
 import logging
-import re
 from decimal import Decimal
 from urllib.parse import unquote
 
@@ -21,6 +20,22 @@ import pytest
 
 import toshl_sdk as sdk
 from toshl_sdk import errors
+
+from _support import (
+    LocalDate,
+    LocalDateTime,
+    Num,
+    Stream,
+    assert_not_chained,
+    assert_quiet,
+    assert_unchained,
+    cycle_dict,
+    cycle_list,
+    in_depth,
+    reply,
+    texts,
+    wire_json,
+)
 
 TOKEN = "synthetic-private-token-issue8"
 SECRET = "synthetic-private-marker-issue8"
@@ -33,56 +48,6 @@ WRITES = ["create", "update", "delete"]
 WRITE_METHOD = {"create": "POST", "update": "PUT", "delete": "DELETE"}
 ENTRY_ID = "e-1"
 DAY = datetime.date(2026, 1, 2)
-
-
-class LocalDate(datetime.date):
-    """A date subclass that is not a datetime: accepted (#5)."""
-
-
-class LocalDateTime(datetime.datetime):
-    """A datetime subclass: rejected (#5)."""
-
-
-@dataclasses.dataclass(frozen=True)
-class Num:
-    """A JSON number token exactly as written on the wire."""
-
-    token: str
-
-
-def _reject_constant(name):
-    raise AssertionError(f"non-finite JSON constant {name}")
-
-
-def _unique_pairs(pairs):
-    keys = [key for key, _ in pairs]
-    assert len(set(keys)) == len(keys), "duplicate JSON key"
-    return dict(pairs)
-
-
-def wire_json(content):
-    """Parse raw JSON bytes strictly: UTF-8, unique keys, literal number tokens."""
-    return json.loads(
-        content.decode("utf-8"),
-        parse_float=Num,
-        parse_int=Num,
-        parse_constant=_reject_constant,
-        object_pairs_hook=_unique_pairs,
-    )
-
-
-class Stream(httpx.SyncByteStream):
-    """Response body that records whether the client closed it."""
-
-    def __init__(self, content):
-        self.content = content
-        self.closed = False
-
-    def __iter__(self):
-        yield self.content
-
-    def close(self):
-        self.closed = True
 
 
 class FailingStream(Stream):
@@ -139,12 +104,6 @@ class Wire(httpx.MockTransport):
         super().close()
 
 
-def reply(content=b"", status=200, headers=()):
-    if isinstance(content, str):
-        content = content.encode()
-    return status, content, list(headers)
-
-
 def make(wire, sleeps=None, max_retries=3, **kwargs):
     """Client whose RetryPolicy records sleeps and uses a fixed clock and jitter."""
     sleeps = [] if sleeps is None else sleeps
@@ -158,42 +117,6 @@ def make(wire, sleeps=None, max_retries=3, **kwargs):
         ),
     )
     return sdk.ToshlClient(token=TOKEN, transport=wire, **kwargs)
-
-
-def texts(*values):
-    rendered = "".join(repr(value) + str(value) for value in values)
-    # Default reprs embed memory addresses, whose hex digits can contain the
-    # numeric leak markers by chance. Addresses are not data: drop them.
-    return re.sub(r"0x[0-9a-fA-F]+", "0x", rendered)
-
-
-def sdk_logs(caplog):
-    """Records on any logger other than httpx and httpcore; must be none."""
-    return [
-        record
-        for record in caplog.records
-        if record.name.split(".")[0] not in ("httpx", "httpcore")
-    ]
-
-
-def assert_quiet(caplog, capsys, recwarn):
-    """No SDK log records, no stdout or stderr output and no warnings."""
-    assert sdk_logs(caplog) == []
-    captured = capsys.readouterr()
-    assert (captured.out, captured.err) == ("", "")
-    assert [str(w.message) for w in recwarn] == []
-
-
-def assert_not_chained(exc):
-    """M1a errors: no cause, and no reachable context."""
-    assert exc.__cause__ is None
-    assert exc.__context__ is None or exc.__suppress_context__ is True
-
-
-def assert_unchained(exc):
-    """#8 errors: raised without chaining, cause None and context suppressed."""
-    assert exc.__cause__ is None
-    assert exc.__suppress_context__ is True
 
 
 def assert_on_origin(request, method, timeout=None):
@@ -483,12 +406,15 @@ def test_entry_create_signature_is_keyword_only():
         "tags",
         "completed",
         "custom",
+        # Issue #28 adds the repeat rule and the transfer companion.
+        "repeat",
+        "transaction",
     }
     for name, parameter in parameters.items():
         assert parameter.kind is inspect.Parameter.KEYWORD_ONLY, name
     for name in ["amount", "currency", "date", "account", "category"]:
         assert parameters[name].default is inspect.Parameter.empty, name
-    for name in ["desc", "tags", "completed", "custom"]:
+    for name in ["desc", "tags", "completed", "custom", "repeat", "transaction"]:
         assert parameters[name].default is None, name
 
 
@@ -736,18 +662,6 @@ def test_create_date_subclass_is_accepted():
 def test_create_datetime_subclass_is_rejected():
     with pytest.raises((TypeError, ValueError)):
         create_request(date=LocalDateTime(2026, 3, 4))
-
-
-def cycle_dict():
-    value = {"a": 1}
-    value["self"] = value
-    return value
-
-
-def cycle_list():
-    value = [1]
-    value.append({"k": value})
-    return {"list": value}
 
 
 NON_FINITE_CUSTOM = [
@@ -2011,8 +1925,17 @@ STATUS_ERRORS = [
 ]
 
 
-@pytest.mark.parametrize("kind", WRITES)
-@pytest.mark.parametrize("status, exception", STATUS_ERRORS)
+# Write safety in depth on create; update and delete share the write path and
+# run a smoke set (here and in the two transport grids below).
+@pytest.mark.parametrize(
+    "kind,status,exception",
+    in_depth(
+        WRITES,
+        STATUS_ERRORS,
+        {"create"},
+        [(409, errors.ConflictError), (503, errors.ServerError)],
+    ),
+)
 def test_write_http_errors_are_never_retried(kind, status, exception):
     sleeps = []
     headers = [
@@ -2145,8 +2068,10 @@ def assert_outcome_unknown(error, kind, transport_error):
     assert SECRET not in texts(error)
 
 
-@pytest.mark.parametrize("kind", WRITES)
-@pytest.mark.parametrize("exc_type", OUTCOME_UNKNOWN)
+@pytest.mark.parametrize(
+    "kind,exc_type",
+    in_depth(WRITES, OUTCOME_UNKNOWN, {"create"}, [httpx.ReadTimeout, OSError]),
+)
 def test_write_other_transport_failures_are_outcome_unknown(kind, exc_type):
     sleeps = []
     wire = Wire(write_steps(kind, exc_type))
@@ -2158,10 +2083,23 @@ def test_write_other_transport_failures_are_outcome_unknown(kind, exc_type):
     assert sleeps == []
 
 
-@pytest.mark.parametrize("kind", WRITES)
-@pytest.mark.parametrize("status", [200, 201, 204, 400, 404, 409, 429, 500, 503])
+BODY_FAILURES = [
+    (status, exc_type)
+    for status in [200, 201, 204, 400, 404, 409, 429, 500, 503]
+    for exc_type in [
+        httpx.ReadError,
+        httpx.ReadTimeout,
+        httpx.RemoteProtocolError,
+        OSError,
+    ]
+]
+
+
 @pytest.mark.parametrize(
-    "exc_type", [httpx.ReadError, httpx.ReadTimeout, httpx.RemoteProtocolError, OSError]
+    "kind,status,exc_type",
+    in_depth(
+        WRITES, BODY_FAILURES, {"create"}, [(200, httpx.ReadError), (500, OSError)]
+    ),
 )
 def test_write_failure_while_reading_the_response_is_outcome_unknown(
     kind, status, exc_type

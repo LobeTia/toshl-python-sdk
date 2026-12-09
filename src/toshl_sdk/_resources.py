@@ -12,6 +12,7 @@ from ._sync import SyncCheckpoint, SyncRun, _scope_of
 from ._transport import _Transport
 
 if TYPE_CHECKING:
+    from ._account_writes import AccountCreate, AccountCreated, AccountUpdate
     from ._category_tag_writes import (
         CategoryCreate,
         CategoryCreated,
@@ -152,6 +153,69 @@ class _ReadResource(Generic[_Model]):
 class _Accounts(_ReadResource[Account]):
     def __init__(self, transport: _Transport) -> None:
         super().__init__(transport, "/accounts", Account)
+
+    def create(self, request: "AccountCreate") -> "AccountCreated":
+        """Create an account; requires ``accounts:rw``."""
+        from ._account_writes import AccountCreate, AccountCreated
+        from ._category_tag_writes import _created
+
+        if not isinstance(request, AccountCreate):
+            raise TypeError("Expected an AccountCreate request.")
+        response = self._transport.write("POST", self._path, request._wire(), None)
+        return AccountCreated(
+            *_created(
+                response.status,
+                response.headers.get("Location"),
+                response.content,
+                "accounts",
+                self._parse,
+            )
+        )
+
+    def update(self, request: "AccountUpdate") -> Account | None:
+        """Full update; requires ``accounts:rw``. Re-read after a conflict."""
+        from ._account_writes import AccountUpdate
+        from ._category_tag_writes import _updated
+
+        if not isinstance(request, AccountUpdate):
+            raise TypeError("Expected an AccountUpdate request.")
+        response = self._transport.write(
+            "PUT",
+            self._path + "/" + _segment(request.id),
+            request._wire(),
+            None,
+            resource_id=request.id,
+        )
+        return _updated(response.status, request.id, response.content, self._parse)
+
+    def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
+        """Delete after a read; requires ``accounts:rw`` and ``accounts:r``.
+
+        Documented effects: the only account cannot be deleted, its entries
+        move to the default account, and deleting the default account makes the
+        account with the highest balance the default. Related data updates
+        asynchronously. Effects on transfers, budgets, child accounts and bank
+        connections are undocumented and applied server-side. A change between
+        the pre-read and DELETE remains a race.
+        """
+        if confirm_linked_effects is not True:
+            raise ValueError("Linked effects must be explicitly confirmed.")
+        record = self._get(id)
+        if record.id != id:
+            raise errors.ResponseDecodeError(
+                "Resource does not match request."
+            ) from None
+        if record.deleted:
+            raise errors.UnsupportedResourceError(
+                "Resource cannot be written."
+            ) from None
+        self._transport.write(
+            "DELETE",
+            self._path + "/" + _segment(id),
+            None,
+            None,
+            resource_id=id,
+        )
 
     def get(self, id: str) -> Account:
         """Read one account; requires ``accounts:r``. ID is a literal segment."""
