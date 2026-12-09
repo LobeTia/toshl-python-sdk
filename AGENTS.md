@@ -44,6 +44,16 @@ One issue, one branch, one PR.
 
 README and other user documentation are not updated per issue; QA/PM refreshes them at the end of the implementation loop.
 
+## Pre-release mode (until the first release)
+
+The owner decided on 2026-12-09 that, until the first release (#11), issues follow a lighter loop: plan, tests, implementation. The full workflow above returns after the first release, and a technical-debt pass follows the backlog.
+
+1. **Plan.** QA/PM creates `qa/<issue>-<topic>` from main. The test author drafts a short contract (docs/contracts/issue-<n>.md, at most about one page: scope, rules, decided gaps, unspecified) together with the tests; QA/PM reviews and owns it.
+2. **Tests.** Same rules as above, with no separate test-reviewer round. The test author lists gaps in ACCEPTANCE-<n>.md and decides them in the contract draft; QA/PM may overrule before freezing. QA/PM freezes that commit as T.
+3. **Implement and accept.** Unchanged: the implementation author builds on T without touching tests, and QA/PM runs validate.sh, pins T and merges once the required checks pass.
+
+Issues with no production behavior (test refactors, property tests, CI workflows, research decisions) may be done by a single agent. QA/PM records the re-baseline reason in the PR and pins the result.
+
 ## Test budget and depth
 
 - Shared behavior is tested once, in depth, in the issue that introduces it: transport, retries, errors, privacy, logging, pagination, sync and write safety. Later issues that reuse it test it on one representative method at full depth; every other resource or method gets a few smoke cases plus the rules specific to it. Do not re-run shared grids across every resource.
@@ -61,7 +71,7 @@ README and other user documentation are not updated per issue; QA/PM refreshes t
 
 ## GitHub issue tracking
 
-GitHub issues are the source of truth for additional work: https://github.com/LobeTia/toshl-python-sdk/issues. Include the issue number in the branch and PR. Do not silently expand scope or start the whole roadmap. Current backlog: #25 category and tag writes, #26 account writes, #27 budget writes, #28 repeating-entry and transfer writes, #10 OAuth, #9 async, #11 releases (with the README and docs refresh).
+GitHub issues are the source of truth for additional work: https://github.com/LobeTia/toshl-python-sdk/issues. Include the issue number in the branch and PR. Do not silently expand scope or start the whole roadmap. Current backlog, in order: #31 tooling sub-issues (#32 to #37), #26 account writes, #27 budget writes, #28 repeating-entry and transfer writes, #10 OAuth, #9 async, #11 releases (with the README and docs refresh).
 
 ## Engineering practices
 
