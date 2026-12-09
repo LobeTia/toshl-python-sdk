@@ -6,18 +6,11 @@ from decimal import Decimal
 from typing import Self
 
 from . import errors
-from ._category_tag_writes import _name, _Update
-from ._entry_writes import (
-    _KEEP,
-    _amount,
-    _body,
-    _code,
-    _custom,
-    _Missing,
-    _tree,
-)
+from ._category_tag_writes import _name
+from ._entry_writes import _KEEP, _amount, _code, _Missing
 from ._models import Account, Currency
 from ._resources import _segment
+from ._write_core import _body, _custom, _tree, _Update
 
 _TYPES = (
     "custom",

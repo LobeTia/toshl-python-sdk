@@ -15,12 +15,12 @@ from ._budget_models import (
     _parse_summary,
 )
 from ._budget_writes import BudgetCreate, BudgetCreated, BudgetUpdate, _scope
-from ._category_tag_writes import _created, _updated
 from ._entries import _day, _filter
 from ._pagination import Page, _check_max_pages, _Paginator
 from ._resources import _put, _query, _ReadBase, _ReadResource, _segment, _text
 from ._sync import SyncCheckpoint, SyncRun
 from ._transport import _Transport, _WritePlan, _Written
+from ._write_core import _created, _updated
 
 
 def _flag(value: bool | None) -> str | None:

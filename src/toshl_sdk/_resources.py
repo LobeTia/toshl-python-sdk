@@ -195,7 +195,7 @@ class _AccountsSpec(_ReadBase[Account]):
 
     def _create_result(self, response: _Written) -> "AccountCreated":
         from ._account_writes import AccountCreated
-        from ._category_tag_writes import _created
+        from ._write_core import _created
 
         return AccountCreated(
             *_created(
@@ -223,7 +223,7 @@ class _AccountsSpec(_ReadBase[Account]):
     def _update_result(
         self, request: "AccountUpdate", response: _Written
     ) -> Account | None:
-        from ._category_tag_writes import _updated
+        from ._write_core import _updated
 
         return _updated(response.status, request.id, response.content, self._parse)
 
@@ -407,7 +407,8 @@ class _CategoriesSpec(_ReadBase[Category]):
         return _WritePlan("POST", self._path, request._wire(), None)
 
     def _create_result(self, response: _Written) -> "CategoryCreated":
-        from ._category_tag_writes import CategoryCreated, _created
+        from ._category_tag_writes import CategoryCreated
+        from ._write_core import _created
 
         return CategoryCreated(
             *_created(
@@ -435,7 +436,7 @@ class _CategoriesSpec(_ReadBase[Category]):
     def _update_result(
         self, request: "CategoryUpdate", response: _Written
     ) -> Category | None:
-        from ._category_tag_writes import _updated
+        from ._write_core import _updated
 
         return _updated(response.status, request.id, response.content, self._parse)
 
@@ -623,7 +624,8 @@ class _TagsSpec(_ReadBase[Tag]):
         return _WritePlan("POST", self._path, request._wire(), None)
 
     def _create_result(self, response: _Written) -> "TagCreated":
-        from ._category_tag_writes import TagCreated, _created
+        from ._category_tag_writes import TagCreated
+        from ._write_core import _created
 
         return TagCreated(
             *_created(
@@ -649,7 +651,7 @@ class _TagsSpec(_ReadBase[Tag]):
         )
 
     def _update_result(self, request: "TagUpdate", response: _Written) -> Tag | None:
-        from ._category_tag_writes import _updated
+        from ._write_core import _updated
 
         return _updated(response.status, request.id, response.content, self._parse)
 

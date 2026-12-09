@@ -9,20 +9,11 @@ from typing import Self
 
 from . import errors
 from ._budget_models import Budget, BudgetRecurrence
-from ._category_tag_writes import _name, _Update
-from ._entry_writes import (
-    _KEEP,
-    _amount,
-    _body,
-    _code,
-    _custom,
-    _day,
-    _Missing,
-    _tags,
-    _tree,
-)
+from ._category_tag_writes import _name
+from ._entry_writes import _KEEP, _amount, _code, _day, _Missing, _tags
 from ._models import Currency
 from ._resources import _segment
+from ._write_core import _body, _custom, _tree, _Update
 
 _TYPES = ("regular", "delta", "percent")
 _FREQUENCIES = ("one-time", "daily", "weekly", "monthly", "yearly")

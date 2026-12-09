@@ -1,4 +1,4 @@
-"""Entry write models, validation, JSON encoding and response parsing.
+"""Entry write models, validation and response parsing.
 
 Amounts, descriptions, tags, IDs, dates, ``modified`` values and custom data
 never appear in a repr, str or exception message of anything here.
@@ -6,19 +6,18 @@ never appear in a repr, str or exception message of anything here.
 
 import datetime
 import enum
-import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import FrozenInstanceError, dataclass
 from decimal import Decimal
 from typing import Self
-from urllib.parse import unquote
 
 from . import errors
 from ._entry_models import Entry, EntryRepeat, EntryTransaction, _parse_entry
 from ._json import _decode
 from ._models import Currency
 from ._resources import _segment, _sequence
+from ._write_core import _blank, _body, _custom, _location_id, _tree, _usable_id
 
 _LIMIT = Decimal(10**15)
 _CURRENCY = re.compile(r"[A-Z0-9_]{2,10}")
@@ -26,9 +25,6 @@ _MAX_DESC = 255
 # Extra keys of a read entry that are sent back on update, raw.
 _RAW_KEYS = ("location", "images", "reminders", "review", "settle", "extra")
 _READ_ONLY_IMAGE_KEYS = frozenset({"path", "filename", "type", "status"})
-_LOCATION_PREFIXES = ("https://api.toshl.com/entries/", "/entries/")
-_LOCATION_SEGMENT = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@%-]+")
-_JSON_SPACE = b" \t\r\n"
 _FREQUENCIES = ("daily", "weekly", "monthly", "yearly")
 _SCOPES = ("one", "tail", "all")
 _MAX_INTERVAL = 127
@@ -139,83 +135,6 @@ def _flag(value: object) -> bool | None:
     if value is not None and not isinstance(value, bool):
         raise TypeError("Completed must be a boolean.")
     return value
-
-
-def _copy_tree(value: object, active: tuple[int, ...] = ()) -> object:
-    """Validated deep copy of a free-form JSON tree."""
-    if value is None or isinstance(value, (bool, str)):
-        return value
-    if isinstance(value, int):
-        return int(value)
-    if isinstance(value, Decimal):
-        if not value.is_finite():
-            raise ValueError("Custom data must be finite.")
-        return Decimal(value)
-    if isinstance(value, (dict, list)):
-        if id(value) in active:
-            raise ValueError("Custom data must not contain cycles.")
-        path = (*active, id(value))
-        if isinstance(value, list):
-            return [_copy_tree(item, path) for item in value]
-        copied: dict[str, object] = {}
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise TypeError("Custom data keys must be strings.")
-            copied[key] = _copy_tree(item, path)
-        return copied
-    raise TypeError("Custom data must use dicts, lists, strings, ints and Decimals.")
-
-
-def _tree(value: object) -> object:
-    try:
-        return _copy_tree(value)
-    except RecursionError:
-        raise ValueError("Custom data is nested too deeply.") from None
-
-
-def _custom(value: Mapping[str, object] | None) -> dict[str, object] | None:
-    if value is None:
-        return None
-    if not isinstance(value, Mapping):
-        raise TypeError("Custom data must be a mapping.")
-    copied = _tree(dict(value))
-    assert isinstance(copied, dict)
-    return copied
-
-
-# Encoding
-
-
-def _encode(value: object) -> str:
-    """JSON text of a validated tree; Decimals keep their exact digits."""
-    if value is None:
-        return "null"
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, str):
-        return json.dumps(value)
-    if isinstance(value, int):
-        return str(int(value))
-    if isinstance(value, Decimal):
-        if not value.is_finite():
-            raise ValueError("Numbers must be finite.")
-        return str(Decimal(value))
-    if isinstance(value, list):
-        return "[" + ",".join(_encode(item) for item in value) + "]"
-    if isinstance(value, dict):
-        return (
-            "{"
-            + ",".join(json.dumps(str(k)) + ":" + _encode(v) for k, v in value.items())
-            + "}"
-        )
-    raise TypeError("Value cannot be encoded.")
-
-
-def _body(fields: dict[str, object]) -> bytes:
-    try:
-        return _encode(fields).encode("ascii")
-    except RecursionError:
-        raise ValueError("Request is nested too deeply.") from None
 
 
 # Request models
@@ -636,33 +555,6 @@ class EntryUpdate:
 
 
 # Responses
-
-
-def _blank(content: bytes) -> bool:
-    return not content.strip(_JSON_SPACE)
-
-
-def _location_id(location: str, resource: str = "entries") -> str | None:
-    """ID from a ``Location`` for one record of the expected resource."""
-    for prefix in (f"https://api.toshl.com/{resource}/", f"/{resource}/"):
-        if location.startswith(prefix):
-            segment = location[len(prefix) :]
-            break
-    else:
-        return None
-    if _LOCATION_SEGMENT.fullmatch(segment) is None:
-        return None
-    try:
-        decoded = unquote(segment, errors="strict")
-    except UnicodeDecodeError:
-        return None
-    if not decoded.strip() or decoded in (".", ".."):
-        return None
-    return decoded
-
-
-def _usable_id(value: str) -> bool:
-    return bool(value.strip()) and value not in (".", "..")
 
 
 def _parse_created(status: int, location: str | None, content: bytes) -> EntryCreated:
