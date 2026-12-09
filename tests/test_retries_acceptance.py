@@ -61,6 +61,7 @@ NON_RETRYABLE_STATUSES = [
     (505, errors.ServerError),
     (507, errors.ServerError),
     (599, errors.ServerError),
+    (300, errors.HTTPError),
     (301, errors.HTTPError),
     (302, errors.HTTPError),
     (304, errors.HTTPError),
@@ -643,6 +644,11 @@ INVALID_RETRY_AFTER = [
     "NaN",
     "Tue, 99 Nov 2023 22:13:27 GMT",
     "2023-11-14T22:13:27Z",
+    # Out-of-range times (TEST-5).
+    "Tue, 14 Nov 2023 24:00:00 GMT",
+    "Tue, 14 Nov 2023 23:60:00 GMT",
+    "Tue, 14 Nov 2023 23:59:60 GMT",
+    "Tue Nov 14 24:00:00 2023",
     # RFC 850 dates are unparseable (tech-debt-1 TEST-4).
     "Sunday, 06-Nov-94 08:49:37 GMT",
     "Tuesday, 14-Nov-23 22:13:27 GMT",

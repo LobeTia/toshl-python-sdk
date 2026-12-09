@@ -86,3 +86,23 @@ def test_non_list_reads_send_their_filters(resource, method):
     kwargs, expected = FILTERS[resource]
     sent = first_query(resource, method, **kwargs)
     assert {key: sent[key] for key in expected} == expected
+
+
+# TEST-5: the zero-backoff branch of a very long retry sequence.
+
+
+def test_zero_initial_backoff_never_sleeps_even_past_float_range():
+    retries = 1100  # 2.0 ** 1099 overflows a float
+    sleeps = []
+    wire = Wire([reply(b"{}", 503)] * (retries + 1))
+    policy = sdk.RetryPolicy(
+        max_retries=retries,
+        initial_backoff=0,
+        sleep=sleeps.append,
+        clock=lambda: NOW,
+        jitter=lambda: 1.0,
+    )
+    with make(wire, retry=policy) as client, pytest.raises(errors.ServerError):
+        client.me.get()
+    assert len(wire.requests) == retries + 1
+    assert sleeps == [0.0] * retries
