@@ -13,6 +13,7 @@ from urllib.parse import unquote
 import httpx
 import pytest
 from _support import (
+    per_type,
     DEFAULT_TIMEOUT,
     LocalDate,
     LocalDateTime,
@@ -1792,54 +1793,36 @@ OBJECTS_BAD = ["x", "", 0, 0.0, 1, 1.5, True, False, [], [{}]]
 MONEY_BAD = [True, False, "1.23", "", [], {}]
 ID_LIST_BAD = ["t1", "", 1, True, {}, {"a": "b"}, [1], [None], [True], [["a"]], [{}]]
 MALFORMED = [("id", v) for v in (None, 1, True, [], {})]
-MALFORMED += [
-    (key, value)
-    for key in ("desc", "account", "category", "created", "modified")
-    for value in STRINGS_BAD
-]
+MALFORMED += per_type(
+    ("desc", "account", "category", "created", "modified"), STRINGS_BAD
+)
 MALFORMED += [("amount", v) for v in MONEY_BAD]
-MALFORMED += [
-    (key, value)
-    for key in ("currency", "transaction", "repeat", "split", "import")
-    for value in OBJECTS_BAD
-]
+MALFORMED += per_type(
+    ("currency", "transaction", "repeat", "split", "import"), OBJECTS_BAD
+)
 MALFORMED += [("currency", v) for v in ({}, {"code": None}, {"code": 1}, {"rate": 1})]
-MALFORMED += [
-    (f"{prefix}currency.{key}", value)
-    for prefix in ("", "transaction.")
-    for key in ("rate", "main_rate")
-    for value in MONEY_BAD
-]
+MALFORMED += per_type(
+    [f"{p}currency.{k}" for p in ("", "transaction.") for k in ("rate", "main_rate")],
+    MONEY_BAD,
+)
 MALFORMED += [("currency.fixed", v) for v in (0, 1, "true", [])]
 MALFORMED += [("tags", v) for v in ID_LIST_BAD]
-MALFORMED += [
-    (key, value)
-    for key in ("deleted", "completed")
-    for value in (2, -1, 0.0, 1.0, "true", "1", [], {})
-]
-MALFORMED += [
-    ("transaction." + key, value) for key in ("id", "account") for value in STRINGS_BAD
-]
+MALFORMED += per_type(("deleted", "completed"), (2, -1, 0.0, 1.0, "true", "1", [], {}))
+MALFORMED += per_type(("transaction.id", "transaction.account"), STRINGS_BAD)
 MALFORMED += [("transaction.amount", v) for v in MONEY_BAD]
 MALFORMED += [("transaction.currency", v) for v in OBJECTS_BAD + [{}, {"code": 2}]]
-MALFORMED += [
-    ("repeat." + key, value)
-    for key in ("id", "frequency", "type", "status")
-    for value in STRINGS_BAD
-]
-MALFORMED += [
-    ("repeat." + key, value)
-    for key in INTEGER_SITES
-    for value in (True, False, 1.0, 1.5, "1", [], {})
-]
+MALFORMED += per_type(
+    ["repeat." + key for key in ("id", "frequency", "type", "status")], STRINGS_BAD
+)
+MALFORMED += per_type(
+    ["repeat." + key for key in INTEGER_SITES], (True, False, 1.0, 1.5, "1", [], {})
+)
 MALFORMED += [("repeat.template", v) for v in (0, 1, "true", [], {})]
 MALFORMED += [("split.parent", v) for v in STRINGS_BAD]
 MALFORMED += [("split.children", v) for v in ID_LIST_BAD]
-MALFORMED += [
-    ("import." + key, value)
-    for key in ("id", "connection", "memo", "payee")
-    for value in STRINGS_BAD
-]
+MALFORMED += per_type(
+    ["import." + key for key in ("id", "connection", "memo", "payee")], STRINGS_BAD
+)
 MALFORMED += [("import.pending", v) for v in (0, 1, "true", [], {})]
 
 

@@ -223,6 +223,18 @@ def in_depth(axis, cases, depth, smoke):
     return rows
 
 
+def per_type(keys, values):
+    """Malformed-field rows for fields that share a parser (TEST-11).
+
+    Every bad value on the first key, the first bad value on the others: the
+    other keys only need to prove they reach the same parser.
+    """
+    keys = list(keys)
+    return [(keys[0], value) for value in values] + [
+        (key, values[0]) for key in keys[1:]
+    ]
+
+
 def one_per_key(cases):
     """The first case for each distinct leading element (field or key name)."""
     seen = {}

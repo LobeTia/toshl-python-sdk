@@ -18,6 +18,7 @@ from urllib.parse import unquote
 import httpx
 import pytest
 from _support import (
+    per_type,
     DEFAULT_TIMEOUT,
     LocalDate,
     LocalDateTime,
@@ -2693,38 +2694,27 @@ ID_LIST_BAD = ["t1", "", 1, True, {}, {"a": "b"}, [1], [None], [True], [["a"]], 
 CURRENCY_OBJECT_BAD = OBJECTS_BAD + [{}, {"code": None}, {"code": 1}, {"rate": 1}]
 
 BUDGET_MALFORMED = [("id", v) for v in (None, 1, True, [], {})]
-BUDGET_MALFORMED += [
-    (key, value)
-    for key in ("parent", "name", "modified", "type", "status", "from", "to")
-    for value in STRINGS_BAD
-]
-BUDGET_MALFORMED += [(key, v) for key in BUDGET_MONEY for v in MONEY_BAD]
+BUDGET_MALFORMED += per_type(
+    ("parent", "name", "modified", "type", "status", "from", "to"), STRINGS_BAD
+)
+BUDGET_MALFORMED += per_type(BUDGET_MONEY, MONEY_BAD)
 BUDGET_MALFORMED += [("currency", v) for v in CURRENCY_OBJECT_BAD]
-BUDGET_MALFORMED += [
-    ("currency." + key, v) for key in ("rate", "main_rate") for v in MONEY_BAD
-]
+BUDGET_MALFORMED += per_type(("currency.rate", "currency.main_rate"), MONEY_BAD)
 BUDGET_MALFORMED += [("currency.fixed", v) for v in (0, 1, "true", [])]
-BUDGET_MALFORMED += [
-    (key, v)
-    for key in ("rollover", "rollover_override", "recalculated")
-    for v in STRICT_BOOL_BAD
-]
+BUDGET_MALFORMED += per_type(
+    ("rollover", "rollover_override", "recalculated"), STRICT_BOOL_BAD
+)
 BUDGET_MALFORMED += [("deleted", v) for v in (2, -1, 0.0, 1.0, "true", "1", [], {})]
 BUDGET_MALFORMED += [("order", v) for v in INT_BAD]
 BUDGET_MALFORMED += [("recurrence", v) for v in OBJECTS_BAD]
-BUDGET_MALFORMED += [
-    ("recurrence." + key, v)
-    for key in ("frequency", "start", "end")
-    for v in STRINGS_BAD
-]
-BUDGET_MALFORMED += [
-    ("recurrence." + key, v) for key in ("interval", "iteration") for v in INT_BAD
-]
-BUDGET_MALFORMED += [
-    (key, v)
-    for key in ("tags", "categories", "accounts", "!tags", "!categories", "!accounts")
-    for v in ID_LIST_BAD
-]
+BUDGET_MALFORMED += per_type(
+    ["recurrence." + key for key in ("frequency", "start", "end")], STRINGS_BAD
+)
+BUDGET_MALFORMED += per_type(("recurrence.interval", "recurrence.iteration"), INT_BAD)
+BUDGET_MALFORMED += per_type(
+    ("!tags", "tags", "categories", "accounts", "!categories", "!accounts"),
+    ID_LIST_BAD,
+)
 
 
 def budget_malformed_body(site, obj):
@@ -2899,10 +2889,8 @@ def test_exact_history_amounts(endpoint, text):
     exact(item.currency.main_rate, text)
 
 
-HISTORY_MALFORMED = [
-    (key, v) for key in ("budget_id", "from", "to") for v in STRINGS_BAD
-]
-HISTORY_MALFORMED += [(key, v) for key in HISTORY_MONEY for v in MONEY_BAD]
+HISTORY_MALFORMED = per_type(("budget_id", "from", "to"), STRINGS_BAD)
+HISTORY_MALFORMED += per_type(HISTORY_MONEY, MONEY_BAD)
 HISTORY_MALFORMED += [("currency", v) for v in CURRENCY_OBJECT_BAD]
 HISTORY_MALFORMED += [("currency.rate", v) for v in MONEY_BAD]
 
@@ -3130,18 +3118,14 @@ def test_summary_counts_accept_only_integer_tokens(token, key):
     assert len(wire.requests) == 1
 
 
-SUMMARY_MALFORMED = [(key, v) for key in ("from", "to") for v in STRINGS_BAD]
-SUMMARY_MALFORMED += [(key, v) for key in SUMMARY_MONEY for v in MONEY_BAD]
-SUMMARY_MALFORMED += [(key, v) for key in ("expenses", "incomes") for v in OBJECTS_BAD]
-SUMMARY_MALFORMED += [
-    (f"{outer}.{key}", v)
-    for outer in ("expenses", "incomes")
-    for key in TOTALS_MONEY
-    for v in MONEY_BAD
-]
-SUMMARY_MALFORMED += [
-    (f"{outer}.count", v) for outer in ("expenses", "incomes") for v in INT_BAD
-]
+SUMMARY_MALFORMED = per_type(("from", "to"), STRINGS_BAD)
+SUMMARY_MALFORMED += per_type(SUMMARY_MONEY, MONEY_BAD)
+SUMMARY_MALFORMED += per_type(("expenses", "incomes"), OBJECTS_BAD)
+SUMMARY_MALFORMED += per_type(
+    [f"{outer}.{key}" for outer in ("expenses", "incomes") for key in TOTALS_MONEY],
+    MONEY_BAD,
+)
+SUMMARY_MALFORMED += per_type(("expenses.count", "incomes.count"), INT_BAD)
 SUMMARY_MALFORMED += [
     ("budget", v) for v in OBJECTS_BAD + [{}, {"id": None}, {"id": 1}, {"name": "x"}]
 ]

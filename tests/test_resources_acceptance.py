@@ -10,6 +10,7 @@ from urllib.parse import quote
 import httpx
 import pytest
 from _support import (
+    per_type,
     Wire as SupportWire,
 )
 from _support import (
@@ -445,7 +446,7 @@ def test_list_order_duplicates_and_tombstones(resource, model, default):
 
 
 BAD_FIELDS = [("id", v) for v in (None, 1, False, [], {})]
-BAD_FIELDS += [(k, v) for k in ("name", "modified", "type") for v in (1, False, [], {})]
+BAD_FIELDS += per_type(("name", "modified", "type"), (1, False, [], {}))
 BAD_FIELDS += [("deleted", v) for v in (0.0, 1.0, 2, -1, "false", [], {})]
 # Common fields: every case on tags, one per field on accounts and categories.
 MODEL_BAD = [
@@ -457,8 +458,10 @@ MODEL_BAD += [("accounts", "status", v) for v in (1, True, [], {})]
 MODEL_BAD += [("tags", "category", v) for v in (1, True, [], {})]
 MODEL_BAD += [
     ("accounts", k, v)
-    for k in ("balance", "initial_balance", "limit")
-    for v in (True, False, "1.23", [], {}, float("nan"), float("inf"), -float("inf"))
+    for k, v in per_type(
+        ("balance", "initial_balance", "limit"),
+        (True, False, "1.23", [], {}, float("nan"), float("inf"), -float("inf")),
+    )
 ]
 MODEL_BAD += [
     ("accounts", "currency", v)
@@ -466,8 +469,9 @@ MODEL_BAD += [
 ]
 MODEL_BAD += [
     ("accounts", "currency", {"code": "EUR", k: v})
-    for k in ("rate", "main_rate")
-    for v in (True, "1.2", [], {}, float("nan"), float("inf"))
+    for k, v in per_type(
+        ("rate", "main_rate"), (True, "1.2", [], {}, float("nan"), float("inf"))
+    )
 ]
 MODEL_BAD += [
     ("accounts", "currency", {"code": "EUR", "fixed": v})
