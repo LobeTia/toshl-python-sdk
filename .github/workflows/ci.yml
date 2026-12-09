@@ -8,13 +8,15 @@ permissions:
   contents: read
 concurrency:
   group: sdk-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancel superseded runs on a PR only; every push to main runs to the end.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # Runs the head's own tests. QA/PM checks before merge that tests/ are
 # unchanged since the frozen baseline T (AGENTS.md, Issue workflow).
 jobs:
   validate:
     name: Validate
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,6 +25,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
+          cache: pip
+          cache-dependency-path: .github/ci-requirements.txt
       - name: Basic repository checks
         run: |
           set -euo pipefail

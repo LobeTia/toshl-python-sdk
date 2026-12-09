@@ -1,16 +1,20 @@
 name: Weekly compatibility
 # Full interpreter matrix and the minimum supported HTTPX. Not a merge gate:
-# a failure opens an issue.
+# a scheduled failure opens an issue, or comments on the open one.
 on:
   schedule:
     - cron: '0 6 * * 1'
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: sdk-weekly
+  cancel-in-progress: false
 jobs:
   matrix:
     name: Python ${{ matrix.python }}${{ matrix.httpx && format(' / httpx {0}', matrix.httpx) || '' }}${{ matrix.full && ' / full' || '' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +37,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: .github/ci-requirements.txt
       - name: Validate
         env:
           HTTPX_VERSION: ${{ matrix.httpx }}
@@ -48,10 +54,23 @@ jobs:
     needs: matrix
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       issues: write
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: gh issue create --repo "$GITHUB_REPOSITORY" --title "Weekly compatibility run failed" --body "See $RUN_URL"
+          TITLE: Weekly compatibility run failed
+        run: |
+          set -euo pipefail
+          # One open issue per failure streak: comment on it instead of
+          # opening a duplicate every week.
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "\"$TITLE\" in:title" --json number,title \
+            --jq 'map(select(.title == env.TITLE)) | first | .number // empty')"
+          if [[ -n "$existing" ]]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body "Failed again: $RUN_URL"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "See $RUN_URL"
+          fi
