@@ -2,6 +2,8 @@
 
 from . import errors
 from ._account_writes import AccountCreate, AccountCreated, AccountUpdate
+from ._async_client import AsyncToshlClient
+from ._async_sync import AsyncSyncRun
 from ._budget_models import (
     Budget,
     BudgetHistory,
@@ -52,6 +54,8 @@ __all__ = [
     "AccountCreate",
     "AccountCreated",
     "AccountUpdate",
+    "AsyncSyncRun",
+    "AsyncToshlClient",
     "Budget",
     "BudgetCreate",
     "BudgetCreated",

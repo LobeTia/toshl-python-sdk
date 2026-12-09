@@ -18,9 +18,9 @@ from ._budget_writes import BudgetCreate, BudgetCreated, BudgetUpdate, _scope
 from ._category_tag_writes import _created, _updated
 from ._entries import _day, _filter
 from ._pagination import Page, _check_max_pages, _Paginator
-from ._resources import _put, _query, _ReadResource, _segment, _text
+from ._resources import _put, _query, _ReadBase, _ReadResource, _segment, _text
 from ._sync import SyncCheckpoint, SyncRun
-from ._transport import _Transport
+from ._transport import _Transport, _WritePlan, _Written
 
 
 def _flag(value: bool | None) -> str | None:
@@ -39,24 +39,28 @@ def _range(from_date: datetime.date, to_date: datetime.date) -> dict[str, str]:
     return {"from": start, "to": end}
 
 
-class _Budgets(_ReadResource[Budget]):
-    """Budgets; every read requires Toshl permission ``budgets:r``."""
-
-    def __init__(self, transport: _Transport) -> None:
-        super().__init__(transport, "/budgets", Budget)
+class _BudgetsSpec(_ReadBase[Budget]):
+    """Budget queries and writes without I/O; the client classes add the sends."""
 
     def _parse(self, data: object) -> Budget:
         return _parse_budget(data)
 
-    def create(self, request: BudgetCreate) -> BudgetCreated:
-        """Create a budget; requires ``budgets:rw``.
+    def _sync_params(
+        self, *, from_date: datetime.date, to_date: datetime.date, per_page: int
+    ) -> dict[str, str]:
+        return self._params(
+            from_date=from_date,
+            to_date=to_date,
+            per_page=per_page,
+            include_deleted=True,
+        )
 
-        Sends exactly one POST and never retries. A 403 can mean a second
-        general monthly budget or a third budget on a free account.
-        """
+    def _create_plan(self, request: BudgetCreate) -> _WritePlan:
         if not isinstance(request, BudgetCreate):
             raise TypeError("Expected a BudgetCreate request.")
-        response = self._transport.write("POST", self._path, request._wire(), None)
+        return _WritePlan("POST", self._path, request._wire(), None)
+
+    def _create_result(self, response: _Written) -> BudgetCreated:
         return BudgetCreated(
             *_created(
                 response.status,
@@ -67,6 +71,75 @@ class _Budgets(_ReadResource[Budget]):
             )
         )
 
+    def _update_plan(self, request: BudgetUpdate, scope: str) -> _WritePlan:
+        if not isinstance(request, BudgetUpdate):
+            raise TypeError("Expected a BudgetUpdate request.")
+        picked = _scope(request, scope)
+        return _WritePlan(
+            "PUT",
+            self._member(request.id),
+            request._wire(),
+            None,
+            resource_id=request.id,
+            params={"update": picked},
+        )
+
+    def _update_result(
+        self, request: BudgetUpdate, response: _Written
+    ) -> Budget | None:
+        return _updated(response.status, request.id, response.content, self._parse)
+
+    def _delete_plan(self, id: str, confirm_linked_effects: bool) -> _WritePlan:
+        if confirm_linked_effects is not True:
+            raise ValueError("Linked effects must be explicitly confirmed.")
+        return _WritePlan("DELETE", self._member(id), None, None, resource_id=id)
+
+    def _params(
+        self,
+        *,
+        from_date: datetime.date,
+        to_date: datetime.date,
+        page: int = 0,
+        per_page: int = 200,
+        since: str | None = None,
+        include_deleted: bool | None = None,
+        tags: Sequence[str] | None = None,
+        categories: Sequence[str] | None = None,
+        accounts: Sequence[str] | None = None,
+        search: str | None = None,
+        parent: str | None = None,
+        expand: bool | None = None,
+        has_problem: bool | None = None,
+        one_iteration_only: bool | None = None,
+    ) -> dict[str, str]:
+        bounds = _range(from_date, to_date)
+        params = _query(page, per_page, since, include_deleted, None)
+        params.update(bounds)
+        _put(params, "tags", _filter(tags))
+        _put(params, "categories", _filter(categories))
+        _put(params, "accounts", _filter(accounts))
+        _put(params, "search", _text(search))
+        _put(params, "parent", _text(parent, nonblank=True))
+        _put(params, "expand", _flag(expand))
+        _put(params, "has_problem", _flag(has_problem))
+        _put(params, "one_iteration_only", _flag(one_iteration_only))
+        return params
+
+
+class _Budgets(_BudgetsSpec, _ReadResource[Budget]):
+    """Budgets; every read requires Toshl permission ``budgets:r``."""
+
+    def __init__(self, transport: _Transport) -> None:
+        super().__init__(transport, "/budgets", Budget)
+
+    def create(self, request: BudgetCreate) -> BudgetCreated:
+        """Create a budget; requires ``budgets:rw``.
+
+        Sends exactly one POST and never retries. A 403 can mean a second
+        general monthly budget or a third budget on a free account.
+        """
+        return self._create_result(self._transport.write(self._create_plan(request)))
+
     def update(self, request: BudgetUpdate, *, scope: str) -> Budget | None:
         """Full update; requires ``budgets:rw``. Re-read after a conflict.
 
@@ -75,18 +148,8 @@ class _Budgets(_ReadResource[Budget]):
         ``"all"``. Toshl warns that some changes to past or future budgets can
         be lost.
         """
-        if not isinstance(request, BudgetUpdate):
-            raise TypeError("Expected a BudgetUpdate request.")
-        picked = _scope(request, scope)
-        response = self._transport.write(
-            "PUT",
-            self._path + "/" + _segment(request.id),
-            request._wire(),
-            None,
-            resource_id=request.id,
-            params={"update": picked},
-        )
-        return _updated(response.status, request.id, response.content, self._parse)
+        response = self._transport.write(self._update_plan(request, scope))
+        return self._update_result(request, response)
 
     def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
         """Delete a budget; requires ``budgets:rw``.
@@ -95,15 +158,7 @@ class _Budgets(_ReadResource[Budget]):
         and which iterations of a recurring budget go is undocumented.
         Explicit confirmation acknowledges these effects.
         """
-        if confirm_linked_effects is not True:
-            raise ValueError("Linked effects must be explicitly confirmed.")
-        self._transport.write(
-            "DELETE",
-            self._path + "/" + _segment(id),
-            None,
-            None,
-            resource_id=id,
-        )
+        self._transport.write(self._delete_plan(id, confirm_linked_effects))
 
     def get(self, id: str) -> Budget:
         """Read one budget; requires ``budgets:r``. ID is a literal segment."""
@@ -276,49 +331,36 @@ class _Budgets(_ReadResource[Budget]):
     ) -> SyncRun[Budget]:
         """Incremental read of changed and deleted budgets; needs ``budgets:r``."""
         return self._sync(
-            self._params(
-                from_date=from_date,
-                to_date=to_date,
-                per_page=per_page,
-                include_deleted=True,
-            ),
+            self._sync_params(from_date=from_date, to_date=to_date, per_page=per_page),
             checkpoint,
             max_pages,
         )
 
-    def _params(
+
+class _HistorySpec:
+    """History queries without I/O."""
+
+    def _request(
         self,
-        *,
-        from_date: datetime.date,
+        budget_id: str,
         to_date: datetime.date,
-        page: int = 0,
-        per_page: int = 200,
-        since: str | None = None,
-        include_deleted: bool | None = None,
-        tags: Sequence[str] | None = None,
-        categories: Sequence[str] | None = None,
-        accounts: Sequence[str] | None = None,
-        search: str | None = None,
-        parent: str | None = None,
-        expand: bool | None = None,
-        has_problem: bool | None = None,
-        one_iteration_only: bool | None = None,
-    ) -> dict[str, str]:
-        bounds = _range(from_date, to_date)
-        params = _query(page, per_page, since, include_deleted, None)
-        params.update(bounds)
-        _put(params, "tags", _filter(tags))
-        _put(params, "categories", _filter(categories))
-        _put(params, "accounts", _filter(accounts))
-        _put(params, "search", _text(search))
-        _put(params, "parent", _text(parent, nonblank=True))
-        _put(params, "expand", _flag(expand))
-        _put(params, "has_problem", _flag(has_problem))
-        _put(params, "one_iteration_only", _flag(one_iteration_only))
-        return params
+        from_date: datetime.date | None,
+        page: int,
+        per_page: int,
+    ) -> tuple[str, dict[str, str]]:
+        """Path and query of a history read; validates every argument."""
+        segment = _segment(budget_id)
+        end = _day(to_date)
+        start = None if from_date is None else _day(from_date)
+        if from_date is not None and from_date > to_date:
+            raise ValueError("from_date must not be after to_date.")
+        params = _query(page, per_page, None, None, None)
+        _put(params, "from", start)
+        params["to"] = end
+        return "/budgets/" + segment + "/history", params
 
 
-class _BudgetHistory:
+class _BudgetHistory(_HistorySpec):
     """Budget history; every read requires Toshl permission ``budgets:r``."""
 
     def __init__(self, transport: _Transport) -> None:
@@ -387,23 +429,32 @@ class _BudgetHistory:
         page: int,
         per_page: int,
     ) -> _Paginator[BudgetHistory]:
-        segment = _segment(budget_id)
-        end = _day(to_date)
-        start = None if from_date is None else _day(from_date)
-        if from_date is not None and from_date > to_date:
-            raise ValueError("from_date must not be after to_date.")
-        params = _query(page, per_page, None, None, None)
-        _put(params, "from", start)
-        params["to"] = end
-        return _Paginator(
-            self._transport,
-            "/budgets/" + segment + "/history",
+        path, params = self._request(budget_id, to_date, from_date, page, per_page)
+        return _Paginator(self._transport, path, params, _parse_history)
+
+
+class _CurrenciesSpec:
+    """Currency queries without I/O."""
+
+    def _params(
+        self,
+        *,
+        currencies: Sequence[str] | None = None,
+        since: str | None = None,
+        types: str | None = None,
+    ) -> dict[str, str]:
+        params: dict[str, str] = {}
+        _put(params, "currencies", _filter(currencies))
+        _put(params, "since", _text(since, nonblank=True))
+        _put(
             params,
-            _parse_history,
+            "types",
+            _text(types, choices=("fiat", "commodity", "crypto", "deprecated")),
         )
+        return params
 
 
-class _Currencies:
+class _Currencies(_CurrenciesSpec):
     """Supported currencies; requires Toshl permission ``entries:r``."""
 
     def __init__(self, transport: _Transport) -> None:
@@ -417,18 +468,42 @@ class _Currencies:
         types: str | None = None,
     ) -> builtins.list[SupportedCurrency]:
         """Read all supported currencies; requires ``entries:r``. Not paginated."""
-        params: dict[str, str] = {}
-        _put(params, "currencies", _filter(currencies))
-        _put(params, "since", _text(since, nonblank=True))
-        _put(
-            params,
-            "types",
-            _text(types, choices=("fiat", "commodity", "crypto", "deprecated")),
-        )
+        params = self._params(currencies=currencies, since=since, types=types)
         return _parse_currencies(self._transport.get("/currencies", params))
 
 
-class _Summary:
+class _SummarySpec:
+    """Summary queries without I/O."""
+
+    def _params(
+        self,
+        *,
+        from_date: datetime.date,
+        to_date: datetime.date,
+        currency: str | None = None,
+        accounts: Sequence[str] | None = None,
+        categories: Sequence[str] | None = None,
+        tags: Sequence[str] | None = None,
+        locations: Sequence[str] | None = None,
+        exclude_categories: Sequence[str] | None = None,
+        exclude_tags: Sequence[str] | None = None,
+        exclude_locations: Sequence[str] | None = None,
+        search: str | None = None,
+    ) -> dict[str, str]:
+        params = _range(from_date, to_date)
+        _put(params, "currency", _text(currency, nonblank=True))
+        _put(params, "accounts", _filter(accounts))
+        _put(params, "categories", _filter(categories))
+        _put(params, "tags", _filter(tags))
+        _put(params, "locations", _filter(locations))
+        _put(params, "!categories", _filter(exclude_categories))
+        _put(params, "!tags", _filter(exclude_tags))
+        _put(params, "!locations", _filter(exclude_locations))
+        _put(params, "search", _text(search))
+        return params
+
+
+class _Summary(_SummarySpec):
     """Summary of a date range; requires ``entries:r``, ``budgets:r``, ``accounts:r``."""
 
     def __init__(self, transport: _Transport) -> None:
@@ -453,14 +528,17 @@ class _Summary:
 
         ``currency`` only asks the server to compute; the SDK converts nothing.
         """
-        params = _range(from_date, to_date)
-        _put(params, "currency", _text(currency, nonblank=True))
-        _put(params, "accounts", _filter(accounts))
-        _put(params, "categories", _filter(categories))
-        _put(params, "tags", _filter(tags))
-        _put(params, "locations", _filter(locations))
-        _put(params, "!categories", _filter(exclude_categories))
-        _put(params, "!tags", _filter(exclude_tags))
-        _put(params, "!locations", _filter(exclude_locations))
-        _put(params, "search", _text(search))
+        params = self._params(
+            from_date=from_date,
+            to_date=to_date,
+            currency=currency,
+            accounts=accounts,
+            categories=categories,
+            tags=tags,
+            locations=locations,
+            exclude_categories=exclude_categories,
+            exclude_tags=exclude_tags,
+            exclude_locations=exclude_locations,
+            search=search,
+        )
         return _parse_summary(self._transport.get("/me/summary", params))

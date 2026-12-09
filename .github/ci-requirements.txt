@@ -1,7 +1,9 @@
 # Validation tooling for CI, pinned so a new release cannot break CI on an
 # unchanged branch. Bump deliberately on a qa/ branch. HTTPX is not listed: it
-# comes from the built wheel's own dependency range.
+# comes from the built wheel's own dependency range. anyio provides the pytest
+# plugin for the async acceptance tests (#9).
 
+anyio==4.16.0
 build==1.6.1
 coverage==7.18.0
 hypothesis==6.170.35

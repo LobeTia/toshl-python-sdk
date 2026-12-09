@@ -6,7 +6,7 @@ from collections.abc import Generator, Iterator
 from dataclasses import dataclass
 from typing import Generic, Literal, TypeVar
 
-from ._pagination import _Paginator
+from ._pagination import Page, _Paginator
 from .errors import CheckpointError
 
 _T = TypeVar("_T")
@@ -129,7 +129,43 @@ class SyncCheckpoint:
 _State = Literal["running", "done", "stopped"]
 
 
-class SyncRun(Iterator[_T], Generic[_T]):
+class _RunCore(Generic[_T]):
+    """Lifecycle of a checkpointed run, without any I/O.
+
+    Shared by ``SyncRun`` and ``AsyncSyncRun``: the first page fixes the
+    checkpoint value, exhaustion makes the checkpoint, anything else stops the
+    run for good.
+    """
+
+    def __init__(self, resource: str, scope: tuple[tuple[str, str], ...]) -> None:
+        self._resource = resource
+        self._scope = scope
+        self._value: str | None = None
+        self._checkpoint: SyncCheckpoint | None = None
+        self._state: _State = "running"
+
+    def _first_page(self, page: Page[_T]) -> None:
+        value = page.toshl_modified
+        if value is None or not value.strip():
+            raise CheckpointError
+        self._value = value
+
+    def _finish(self) -> None:
+        assert self._value is not None
+        self._checkpoint = SyncCheckpoint(
+            resource=self._resource, scope=self._scope, value=self._value
+        )
+        self._state = "done"
+
+    @property
+    def checkpoint(self) -> SyncCheckpoint:
+        """The next checkpoint; RuntimeError until the run is exhausted normally."""
+        if self._checkpoint is None:
+            raise RuntimeError("Sync run has no checkpoint.")
+        return self._checkpoint
+
+
+class SyncRun(_RunCore[_T], Iterator[_T]):
     """Every changed and deleted record of one incremental read, in server order.
 
     Duplicates are kept; deduplicate by ``id``. ``checkpoint`` is available only
@@ -144,11 +180,7 @@ class SyncRun(Iterator[_T], Generic[_T]):
         scope: tuple[tuple[str, str], ...],
         max_pages: int,
     ) -> None:
-        self._resource = resource
-        self._scope = scope
-        self._value: str | None = None
-        self._checkpoint: SyncCheckpoint | None = None
-        self._state: _State = "running"
+        super().__init__(resource, scope)
         self._items = self._generate(paginator, max_pages)
 
     def _generate(
@@ -158,10 +190,7 @@ class SyncRun(Iterator[_T], Generic[_T]):
         try:
             for number, page in enumerate(pages):
                 if number == 0:
-                    value = page.toshl_modified
-                    if value is None or not value.strip():
-                        raise CheckpointError
-                    self._value = value
+                    self._first_page(page)
                 yield from page.items
         finally:
             pages.close()
@@ -172,22 +201,11 @@ class SyncRun(Iterator[_T], Generic[_T]):
         try:
             return next(self._items)
         except StopIteration:
-            assert self._value is not None
-            self._checkpoint = SyncCheckpoint(
-                resource=self._resource, scope=self._scope, value=self._value
-            )
-            self._state = "done"
+            self._finish()
             raise
         except BaseException:
             self._state = "stopped"
             raise
-
-    @property
-    def checkpoint(self) -> SyncCheckpoint:
-        """The next checkpoint; RuntimeError until the run is exhausted normally."""
-        if self._checkpoint is None:
-            raise RuntimeError("Sync run has no checkpoint.")
-        return self._checkpoint
 
     def close(self) -> None:
         """Stop the run; no further request is sent and no checkpoint is made."""

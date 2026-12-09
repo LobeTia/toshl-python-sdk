@@ -21,6 +21,7 @@ Each issue's acceptance contract lives in docs/contracts/. Read every contract b
 - [Issue #27: budget writes](docs/contracts/issue-27.md)
 - [Issue #28: repeating-entry and transfer writes](docs/contracts/issue-28.md)
 - [Issue #10: OAuth bearer tokens and refresh](docs/contracts/issue-10.md)
+- [Issue #9: asynchronous client](docs/contracts/issue-9.md)
 
 Only QA/PM edits AGENTS.md, CLAUDE.md and docs/contracts/. Every other role treats them as read-only.
 

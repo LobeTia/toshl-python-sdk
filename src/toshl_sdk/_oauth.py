@@ -1,14 +1,17 @@
 """OAuth bearer tokens: models, refresh state machine and single-flight session.
 
 The state machine (``_OAuthState``, ``_token_form``, ``_parse_token_response``)
-does no I/O and holds no lock, so an async twin can reuse it. ``_OAuthSession``
-adds the blocking lock around it; the transport supplies the token POST.
+does no I/O and holds no lock. ``_OAuthSession`` adds a blocking lock around it
+and ``_AsyncOAuthSession`` an event-loop lock; the transport supplies the token
+POST.
 """
 
+import asyncio
+import inspect
 import math
 import numbers
 import threading
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from . import errors
@@ -60,15 +63,16 @@ class OAuthCredentials:
 
     Refreshing needs a refresh token and both client credentials.
     ``on_token_update`` receives each refreshed token, after the client has
-    adopted it and before any waiting thread continues; the caller owns
-    storage. ``refresh_skew`` is how many seconds before ``expires_at`` a
+    adopted it and before any waiting thread or task continues; the caller owns
+    storage. ``AsyncToshlClient`` also accepts a callback that returns an
+    awaitable and awaits it. ``refresh_skew`` is how many seconds before ``expires_at`` a
     request refreshes first.
     """
 
     token: OAuthToken
     client_id: str | None = None
     client_secret: str | None = None
-    on_token_update: Callable[[OAuthToken], None] | None = None
+    on_token_update: Callable[[OAuthToken], Awaitable[None] | None] | None = None
     refresh_skew: float = 60.0
 
     def __post_init__(self) -> None:
@@ -148,6 +152,16 @@ def _parse_token_response(
         ) from None
 
 
+class _Grant:
+    """The token a request is sent with, and the version it came from."""
+
+    __slots__ = ("access_token", "version")
+
+    def __init__(self, access_token: str, version: int) -> None:
+        self.access_token = access_token
+        self.version = version
+
+
 class _OAuthState:
     """Current token, its version and the permanent invalid-grant flag."""
 
@@ -181,15 +195,38 @@ class _OAuthState:
         status, code = self.dead or (None, None)
         return errors.InvalidGrantError(status_code=status, error_code=code)
 
+    def grant(self) -> _Grant:
+        return _Grant(self.token.access_token, self.version)
 
-class _Grant:
-    """The token a request is sent with, and the version it came from."""
+    def enter_refresh(self, wanted: bool, now: float) -> bool:
+        """Whether a new request refreshes first; raises once the grant is dead."""
+        entered = wanted and self.due(now)
+        if entered and self.dead is not None:
+            raise self.invalid_grant() from None
+        return entered
 
-    __slots__ = ("access_token", "version")
+    def refresh_after_401(self, used: _Grant) -> bool:
+        """Whether a 401 for ``used`` needs a refresh of its own."""
+        if self.version != used.version:
+            return False
+        if self.dead is not None:
+            raise self.invalid_grant() from None
+        return True
 
-    def __init__(self, access_token: str, version: int) -> None:
-        self.access_token = access_token
-        self.version = version
+    def refresh_request(self) -> tuple[dict[str, str], str, str]:
+        """Token form, client id and secret of the refresh to send."""
+        assert self.client_id is not None and self.client_secret is not None
+        return _token_form(self.token), self.client_id, self.client_secret
+
+    def finish_refresh(self, status: int, content: bytes, now: float) -> OAuthToken:
+        """Adopt the token of a reply to ``refresh_request``, or raise."""
+        try:
+            new = _parse_token_response(status, content, self.token, now)
+        except errors.InvalidGrantError as error:
+            self.dead = (error.status_code, error.error_code)
+            raise
+        self.adopt(new)
+        return new
 
 
 class _OAuthSession:
@@ -223,34 +260,72 @@ class _OAuthSession:
         """
         with self._lock:
             state = self._state
-            entered = refresh_first and state.due(self._clock())
+            entered = state.enter_refresh(refresh_first, self._clock())
             if entered:
-                if state.dead is not None:
-                    raise state.invalid_grant() from None
                 self._refresh()
-            return _Grant(state.token.access_token, state.version), entered
+            return state.grant(), entered
 
     def reauthorize(self, used: _Grant) -> _Grant:
         """Token for the replay after a 401 sent with ``used``."""
         with self._lock:
             state = self._state
-            if state.version == used.version:
-                if state.dead is not None:
-                    raise state.invalid_grant() from None
+            if state.refresh_after_401(used):
                 self._refresh()
-            return _Grant(state.token.access_token, state.version)
+            return state.grant()
 
     def _refresh(self) -> None:
         state = self._state
-        client_id, client_secret = state.client_id, state.client_secret
-        assert client_id is not None and client_secret is not None
-        old = state.token
-        status, content = self._post(_token_form(old), client_id, client_secret)
-        try:
-            new = _parse_token_response(status, content, old, float(self._clock()))
-        except errors.InvalidGrantError as error:
-            state.dead = (error.status_code, error.error_code)
-            raise
-        state.adopt(new)
+        status, content = self._post(*state.refresh_request())
+        new = state.finish_refresh(status, content, float(self._clock()))
         if state.callback is not None:
             state.callback(new)
+
+
+class _AsyncOAuthSession:
+    """The ``_OAuthSession`` twin for tasks: one refresh in flight per client.
+
+    Guarded by an event-loop lock. ``post`` is a coroutine function with the
+    contract of ``_OAuthSession``'s. An awaitable callback result is awaited
+    before the refresh ends, so waiting tasks continue only afterwards.
+    """
+
+    def __init__(
+        self,
+        credentials: OAuthCredentials,
+        clock: Callable[[], float],
+        post: Callable[[dict[str, str], str, str], Awaitable[tuple[int, bytes]]],
+    ) -> None:
+        self._state = _OAuthState(credentials)
+        self._clock = clock
+        self._post = post
+        self._lock = asyncio.Lock()
+
+    @property
+    def can_refresh(self) -> bool:
+        return self._state.can_refresh
+
+    async def authorize(self, refresh_first: bool) -> tuple[_Grant, bool]:
+        """Token for a new request; refreshes first when due."""
+        async with self._lock:
+            state = self._state
+            entered = state.enter_refresh(refresh_first, self._clock())
+            if entered:
+                await self._refresh()
+            return state.grant(), entered
+
+    async def reauthorize(self, used: _Grant) -> _Grant:
+        """Token for the replay after a 401 sent with ``used``."""
+        async with self._lock:
+            state = self._state
+            if state.refresh_after_401(used):
+                await self._refresh()
+            return state.grant()
+
+    async def _refresh(self) -> None:
+        state = self._state
+        status, content = await self._post(*state.refresh_request())
+        new = state.finish_refresh(status, content, float(self._clock()))
+        if state.callback is not None:
+            result = state.callback(new)
+            if inspect.isawaitable(result):
+                await result
