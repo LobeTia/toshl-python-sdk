@@ -9,12 +9,15 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import FrozenInstanceError
 from decimal import Decimal
-from typing import Protocol, TypeVar
+from typing import Literal, Protocol, TypeVar
 from urllib.parse import unquote
 
 from . import errors
 from ._json import _decode
 from ._models import Currency
+
+Scope = Literal["one", "tail", "all"]
+"""Which iterations of a repeating entry or budget a write affects."""
 
 _LOCATION_SEGMENT = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@%-]+")
 _JSON_SPACE = b" \t\r\n"

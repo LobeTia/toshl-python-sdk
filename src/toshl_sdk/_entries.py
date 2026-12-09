@@ -17,7 +17,7 @@ from ._params import _put, _query, _sequence, _text
 from ._resources import _ReadBase, _ReadResource
 from ._sync import SyncCheckpoint, SyncRun
 from ._transport import _Transport, _WritePlan, _Written
-from ._write_core import _created, _updated
+from ._write_core import Scope, _created, _updated
 
 
 def _day(value: datetime.date) -> str:
@@ -440,7 +440,7 @@ class _Entries(_EntriesSpec, _ReadResource[Entry]):
         self,
         request: EntryUpdate,
         *,
-        scope: str | None = None,
+        scope: Scope | None = None,
         delete_after_date: datetime.date | None = None,
         delete_after_count: int | None = None,
     ) -> Entry | None:
@@ -474,7 +474,7 @@ class _Entries(_EntriesSpec, _ReadResource[Entry]):
         self,
         id: str,
         *,
-        scope: str | None = None,
+        scope: Scope | None = None,
         confirm_linked_effects: bool = False,
     ) -> None:
         """Delete an entry; requires ``entries:rw``.

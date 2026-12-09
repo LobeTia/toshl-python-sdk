@@ -3,6 +3,7 @@
 import builtins
 import datetime
 from collections.abc import Iterator, Sequence
+from typing import Literal
 
 from ._budget_models import (
     Budget,
@@ -17,7 +18,7 @@ from ._params import _put, _query, _segment, _text
 from ._resources import _confirm_linked_effects, _ReadBase, _ReadResource
 from ._sync import SyncCheckpoint, SyncRun
 from ._transport import _Transport, _WritePlan, _Written
-from ._write_core import _created, _updated
+from ._write_core import Scope, _created, _updated
 
 
 def _flag(value: bool | None) -> str | None:
@@ -137,7 +138,7 @@ class _Budgets(_BudgetsSpec, _ReadResource[Budget]):
         """
         return self._create_result(self._transport.write(self._create_plan(request)))
 
-    def update(self, request: BudgetUpdate, *, scope: str) -> Budget | None:
+    def update(self, request: BudgetUpdate, *, scope: Scope) -> Budget | None:
         """Full update; requires ``budgets:rw``. Re-read after a conflict.
 
         ``scope`` is ``"one"``, ``"tail"`` or ``"all"`` and is always sent as
@@ -148,7 +149,7 @@ class _Budgets(_BudgetsSpec, _ReadResource[Budget]):
         response = self._transport.write(self._update_plan(request, scope))
         return self._update_result(request, response)
 
-    def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
+    def delete(self, id: str, *, confirm_linked_effects: Literal[True]) -> None:
         """Delete a budget; requires ``budgets:rw``.
 
         Sends one DELETE with no pre-read. Related data updates asynchronously,

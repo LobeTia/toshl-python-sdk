@@ -48,6 +48,7 @@ from ._profile import Profile
 from ._rate_limit import RateLimit
 from ._retry import RetryPolicy
 from ._sync import SyncCheckpoint, SyncRun
+from ._write_core import Scope
 
 __all__ = [
     "Account",
@@ -83,6 +84,7 @@ __all__ = [
     "RateLimit",
     "RepeatRule",
     "RetryPolicy",
+    "Scope",
     "Summary",
     "SummaryTotals",
     "SupportedCurrency",

@@ -3,6 +3,8 @@
 Synthetic data only, no network. Each test names the rule it covers.
 """
 
+import typing
+
 import toshl_sdk as sdk
 from toshl_sdk import errors
 
@@ -35,3 +37,27 @@ def test_errors_module_lists_every_public_error():
     }
     assert set(errors.__all__) == public
     assert "TransportError" in public
+
+
+def resource_types():
+    """Sync and async resource classes, without building a client."""
+    client = sdk.ToshlClient(token="synthetic-token-td1")
+    try:
+        return {name: type(value) for name, value in vars(client).items()}
+    finally:
+        client.close()
+
+
+def test_api5_scope_and_strict_confirmation_types():
+    assert typing.get_args(sdk.Scope) == ("one", "tail", "all")
+    types = resource_types()
+    budgets = typing.get_type_hints(types["budgets"].update)
+    assert budgets["scope"] == sdk.Scope
+    for method in ("update", "delete"):
+        hints = typing.get_type_hints(getattr(types["entries"], method))
+        assert hints["scope"] == sdk.Scope | None, method
+    for name in ("accounts", "categories", "tags", "budgets"):
+        hints = typing.get_type_hints(types[name].delete)
+        assert hints["confirm_linked_effects"] == typing.Literal[True], name
+    entry_delete = typing.get_type_hints(types["entries"].delete)
+    assert entry_delete["confirm_linked_effects"] is bool
