@@ -3,7 +3,8 @@
 Queries, validation, request plans and result parsing live in the ``_*Spec``
 classes of the sync modules. This module adds only the awaits. The read methods
 are derived from their sync twins (``_twin_*``), so names, parameters and
-defaults cannot drift apart; the write methods are written out.
+defaults cannot drift apart; the write methods are written out and take their
+sync twin's docstring (``_doc_from``).
 """
 
 import builtins
@@ -83,6 +84,16 @@ def _adopt(method: Callable[..., Any], sync: Callable[..., Any]) -> None:
     method.__qualname__ = sync.__qualname__
     method.__doc__ = sync.__doc__
     method.__wrapped__ = sync  # type: ignore[attr-defined]
+
+
+def _doc_from(sync: Callable[..., object]) -> Callable[[_Method], _Method]:
+    """Give a written-out async method its sync twin's docstring."""
+
+    def decorate(method: _Method) -> _Method:
+        method.__doc__ = sync.__doc__
+        return method
+
+    return decorate
 
 
 def _twin_call(
@@ -183,15 +194,18 @@ class _AsyncAccounts(_AccountsSpec, _AsyncReadResource[Account]):
     def __init__(self, transport: _AsyncTransport) -> None:
         super().__init__(transport, "/accounts", Account)
 
+    @_doc_from(_Accounts.create)
     async def create(self, request: AccountCreate) -> AccountCreated:
         return self._create_result(
             await self._transport.write(self._create_plan(request))
         )
 
+    @_doc_from(_Accounts.update)
     async def update(self, request: AccountUpdate) -> Account | None:
         response = await self._transport.write(self._update_plan(request))
         return self._update_result(request, response)
 
+    @_doc_from(_Accounts.delete)
     async def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
         self._delete_check(confirm_linked_effects)
         record = await self._get(id)
@@ -270,15 +284,18 @@ class _AsyncCategories(_CategoriesSpec, _AsyncReadResource[Category]):
     def __init__(self, transport: _AsyncTransport) -> None:
         super().__init__(transport, "/categories", Category)
 
+    @_doc_from(_Categories.create)
     async def create(self, request: CategoryCreate) -> CategoryCreated:
         return self._create_result(
             await self._transport.write(self._create_plan(request))
         )
 
+    @_doc_from(_Categories.update)
     async def update(self, request: CategoryUpdate) -> Category | None:
         response = await self._transport.write(self._update_plan(request))
         return self._update_result(request, response)
 
+    @_doc_from(_Categories.delete)
     async def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
         self._delete_check(confirm_linked_effects)
         record = await self._get(id)
@@ -361,15 +378,18 @@ class _AsyncTags(_TagsSpec, _AsyncReadResource[Tag]):
     def __init__(self, transport: _AsyncTransport) -> None:
         super().__init__(transport, "/tags", Tag)
 
+    @_doc_from(_Tags.create)
     async def create(self, request: TagCreate) -> TagCreated:
         return self._create_result(
             await self._transport.write(self._create_plan(request))
         )
 
+    @_doc_from(_Tags.update)
     async def update(self, request: TagUpdate) -> Tag | None:
         response = await self._transport.write(self._update_plan(request))
         return self._update_result(request, response)
 
+    @_doc_from(_Tags.delete)
     async def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
         self._delete_check(confirm_linked_effects)
         record = await self._get(id)
@@ -468,11 +488,13 @@ class _AsyncEntries(_EntriesSpec, _AsyncReadResource[Entry]):
     def __init__(self, transport: _AsyncTransport) -> None:
         super().__init__(transport, "/entries", Entry)
 
+    @_doc_from(_Entries.create)
     async def create(self, request: EntryCreate) -> EntryCreated:
         return self._create_result(
             await self._transport.write(self._create_plan(request))
         )
 
+    @_doc_from(_Entries.update)
     async def update(
         self,
         request: EntryUpdate,
@@ -484,6 +506,7 @@ class _AsyncEntries(_EntriesSpec, _AsyncReadResource[Entry]):
         plan = self._update_plan(request, scope, delete_after_date, delete_after_count)
         return self._update_result(request, await self._transport.write(plan))
 
+    @_doc_from(_Entries.delete)
     async def delete(
         self,
         id: str,
@@ -619,15 +642,18 @@ class _AsyncBudgets(_BudgetsSpec, _AsyncReadResource[Budget]):
     def __init__(self, transport: _AsyncTransport) -> None:
         super().__init__(transport, "/budgets", Budget)
 
+    @_doc_from(_Budgets.create)
     async def create(self, request: BudgetCreate) -> BudgetCreated:
         return self._create_result(
             await self._transport.write(self._create_plan(request))
         )
 
+    @_doc_from(_Budgets.update)
     async def update(self, request: BudgetUpdate, *, scope: str) -> Budget | None:
         response = await self._transport.write(self._update_plan(request, scope))
         return self._update_result(request, response)
 
+    @_doc_from(_Budgets.delete)
     async def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
         await self._transport.write(self._delete_plan(id, confirm_linked_effects))
 

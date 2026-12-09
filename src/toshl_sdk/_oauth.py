@@ -65,8 +65,10 @@ class OAuthCredentials:
     ``on_token_update`` receives each refreshed token, after the client has
     adopted it and before any waiting thread or task continues; the caller owns
     storage. ``AsyncToshlClient`` also accepts a callback that returns an
-    awaitable and awaits it. ``refresh_skew`` is how many seconds before ``expires_at`` a
-    request refreshes first.
+    awaitable and awaits it. ``ToshlClient`` needs a synchronous callback: it
+    raises TypeError for a coroutine function, and for a callback that returns
+    an awaitable (closed unawaited). ``refresh_skew`` is how many seconds
+    before ``expires_at`` a request refreshes first.
     """
 
     token: OAuthToken
@@ -229,6 +231,19 @@ class _OAuthState:
         return new
 
 
+_SYNC_CALLBACK = (
+    "ToshlClient needs a synchronous on_token_update; "
+    "use AsyncToshlClient for an async callback."
+)
+
+
+def _is_async_callable(callback: object) -> bool:
+    """A coroutine function, or an object whose ``__call__`` is one."""
+    return inspect.iscoroutinefunction(callback) or inspect.iscoroutinefunction(
+        getattr(callback, "__call__", None)
+    )
+
+
 class _OAuthSession:
     """One refresh in flight per client; other threads wait and reuse it.
 
@@ -242,6 +257,8 @@ class _OAuthSession:
         clock: Callable[[], float],
         post: Callable[[dict[str, str], str, str], tuple[int, bytes]],
     ) -> None:
+        if _is_async_callable(credentials.on_token_update):
+            raise TypeError(_SYNC_CALLBACK)
         self._state = _OAuthState(credentials)
         self._clock = clock
         self._post = post
@@ -278,7 +295,14 @@ class _OAuthSession:
         status, content = self._post(*state.refresh_request())
         new = state.finish_refresh(status, content, float(self._clock()))
         if state.callback is not None:
-            state.callback(new)
+            result: object = state.callback(new)
+            if inspect.isawaitable(result):
+                # Never awaited: close it so it does not warn, then fail loudly
+                # instead of silently dropping the refreshed token.
+                close = getattr(result, "close", None)
+                if callable(close):
+                    close()
+                raise TypeError(_SYNC_CALLBACK) from None
 
 
 class _AsyncOAuthSession:
