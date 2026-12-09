@@ -1,7 +1,8 @@
 # Mutation-testing tooling for .github/workflows/mutation.yml only. Kept apart
 # from ci-requirements.txt so every Validate run does not install mutmut.
-# Pinned like the CI tools; bump deliberately on a qa/ branch.
+# Pinned like the CI tools; bump deliberately on a qa/ branch. Test
+# dependencies (pytest, pytest-socket, hypothesis, ...) come from
+# ci-requirements.txt so the two files cannot drift.
 
+-r ci-requirements.txt
 mutmut==3.10.0
-pytest-socket==0.8.1
-pytest==9.2.0
