@@ -14,6 +14,17 @@ import pytest
 import toshl_sdk as sdk
 from toshl_sdk import errors
 
+from _support import (
+    LocalDate,
+    Stream,
+    drain,
+    ids,
+    no_sleep,
+    query,
+    sdk_logs,
+    shape,
+)
+
 TOKEN = "synthetic-private-token-issue6"
 SECRET = "synthetic-private-marker-issue6"
 AUTH = "Basic " + base64.b64encode((TOKEN + ":").encode()).decode()
@@ -36,20 +47,6 @@ SCOPES = {name: () for name in PLAIN} | {"entries": ENTRY_SCOPE}
 # A verbatim since value: spaces, reserved URL characters and non-ASCII.
 ODD_VALUE = " 2012-09-04 13:55:27.123 +&=?#%/雪 "
 CONDITIONAL = ("if-none-match", "if-modified-since", "if-match", "if-range")
-
-
-class Stream(httpx.SyncByteStream):
-    """Response body that records whether the client closed it."""
-
-    def __init__(self, content):
-        self.content = content
-        self.closed = False
-
-    def __iter__(self):
-        yield self.content
-
-    def close(self):
-        self.closed = True
 
 
 class Wire(httpx.MockTransport):
@@ -78,10 +75,6 @@ class Wire(httpx.MockTransport):
         super().close()
 
 
-def ids(*values):
-    return json.dumps([{"id": value} for value in values]).encode()
-
-
 def page(*values, modified="m0", link=None, headers=(), content=None):
     """A 200 list page; ``modified=None`` omits the Toshl-Modified header."""
     extra = []
@@ -95,10 +88,6 @@ def page(*values, modified="m0", link=None, headers=(), content=None):
 
 def fail(status, headers=(), content=b"{}"):
     return status, content, list(headers)
-
-
-def no_sleep(_):
-    pytest.fail("unexpected sleep")
 
 
 NO_SLEEP = sdk.RetryPolicy(sleep=no_sleep)
@@ -136,13 +125,6 @@ def base_query(resource, page_number=0, per_page=None):
     return query
 
 
-def query(request):
-    """Decoded query of a request, checking that no key is repeated."""
-    items = request.url.params.multi_items()
-    assert len({key for key, _ in items}) == len(items)
-    return dict(items)
-
-
 def queries(wire):
     return [query(request) for request in wire.requests]
 
@@ -159,18 +141,6 @@ def assert_on_origin(wire, resource):
         assert request.extensions["timeout"] == DEFAULT_TIMEOUT
         for name in CONDITIONAL:
             assert name not in request.headers
-
-
-def drain(iterator):
-    yielded = []
-    try:
-        for value in iterator:
-            yielded.append(value)
-    except AssertionError:
-        raise
-    except Exception as exc:
-        return yielded, exc
-    return yielded, None
 
 
 def no_checkpoint(run):
@@ -203,19 +173,6 @@ def texts(*values):
     return "".join(repr(value) + str(value) for value in values)
 
 
-def sdk_logs(caplog):
-    """Records on any logger other than httpx and httpcore; must be none."""
-    return [
-        record
-        for record in caplog.records
-        if record.name.split(".")[0] not in ("httpx", "httpcore")
-    ]
-
-
-class LocalDate(datetime.date):
-    """A date subclass that is not a datetime: accepted as a bound."""
-
-
 # Public API shape
 
 
@@ -227,13 +184,6 @@ def test_exports():
     assert issubclass(errors.CheckpointError, errors.ToshlError)
     assert sdk.SyncRun[sdk.Tag] is not None
     assert issubclass(sdk.SyncRun, collections.abc.Iterator)
-
-
-def shape(function):
-    return {
-        name: (parameter.kind, parameter.default)
-        for name, parameter in inspect.signature(function).parameters.items()
-    }
 
 
 @pytest.mark.parametrize("resource", NAMES)

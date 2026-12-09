@@ -21,6 +21,20 @@ import pytest
 import toshl_sdk as sdk
 from toshl_sdk import errors
 
+from _support import (
+    LocalDate,
+    LocalDateTime,
+    Stream,
+    assert_quiet,
+    drain,
+    ids,
+    no_sleep,
+    query,
+    rel,
+    shape,
+    texts,
+)
+
 TOKEN = "synthetic-private-token-issue7"
 SECRET = "synthetic-private-marker-issue7"
 AUTH = "Basic " + base64.b64encode((TOKEN + ":").encode()).decode()
@@ -62,20 +76,6 @@ SUMMARY_QUERY = {"from": "2026-01-01", "to": "2026-01-31"}
 SYNC_QUERY = BUDGET_QUERY | {"include_deleted": "true"}
 
 
-class Stream(httpx.SyncByteStream):
-    """Response body that records whether the client closed it."""
-
-    def __init__(self, content):
-        self.content = content
-        self.closed = False
-
-    def __iter__(self):
-        yield self.content
-
-    def close(self):
-        self.closed = True
-
-
 class Wire(httpx.MockTransport):
     """Answers scripted steps in order and records every request it receives.
 
@@ -115,20 +115,8 @@ def reply(content=b"[]", status=200, headers=None):
     return status, content, list(headers)
 
 
-def rel(target, relation="next"):
-    return ("Link", f'<{target}>; rel="{relation}"')
-
-
-def ids(*values):
-    return json.dumps([{"id": value} for value in values]).encode()
-
-
 def histories(*values):
     return json.dumps([{"budget_id": value} for value in values]).encode()
-
-
-def no_sleep(_):
-    pytest.fail("unexpected sleep")
 
 
 NO_SLEEP = sdk.RetryPolicy(sleep=no_sleep)
@@ -243,29 +231,10 @@ def default_query(endpoint):
     return {} if resource == "currencies" else SUMMARY_QUERY
 
 
-def drain(iterator):
-    yielded = []
-    try:
-        for value in iterator:
-            yielded.append(value)
-    except AssertionError:
-        raise
-    except Exception as exc:
-        return yielded, exc
-    return yielded, None
-
-
 def flat(endpoint, yielded):
     if split(endpoint)[1] == "iter_pages":
         return [ident(item) for page in yielded for item in page.items]
     return [ident(item) for item in yielded]
-
-
-def query(request):
-    """Decoded query of a request, checking that no key is repeated."""
-    items = request.url.params.multi_items()
-    assert len({key for key, _ in items}) == len(items)
-    return dict(items)
 
 
 def assert_on_origin(wire, path, timeout=None):
@@ -280,30 +249,6 @@ def assert_on_origin(wire, path, timeout=None):
         assert request.extensions["timeout"] == (timeout or DEFAULT_TIMEOUT)
         for name in CONDITIONAL:
             assert name not in request.headers
-
-
-def texts(*values):
-    rendered = "".join(repr(value) + str(value) for value in values)
-    # Default reprs embed memory addresses, whose hex digits can contain the
-    # numeric leak markers by chance. Addresses are not data: drop them.
-    return re.sub(r"0x[0-9a-fA-F]+", "0x", rendered)
-
-
-def sdk_logs(caplog):
-    """Records on any logger other than httpx and httpcore; must be none."""
-    return [
-        record
-        for record in caplog.records
-        if record.name.split(".")[0] not in ("httpx", "httpcore")
-    ]
-
-
-def assert_quiet(caplog, capsys, recwarn):
-    """No SDK log records, no stdout or stderr output and no warnings."""
-    assert sdk_logs(caplog) == []
-    captured = capsys.readouterr()
-    assert (captured.out, captured.err) == ("", "")
-    assert [str(w.message) for w in recwarn] == []
 
 
 def rejects(client, endpoint, exception=errors.ResponseDecodeError, **kwargs):
@@ -338,21 +283,6 @@ def read_any(client, endpoint, **kwargs):
 
 def sample_any(endpoint, key="x"):
     return ids(key) if endpoint == "budgets.sync" else sample(endpoint, key)
-
-
-class LocalDate(datetime.date):
-    """A date subclass that is not a datetime: accepted as a bound."""
-
-
-class LocalDateTime(datetime.datetime):
-    """A datetime subclass: rejected as a bound."""
-
-
-def shape(function):
-    return {
-        name: (parameter.kind, parameter.default)
-        for name, parameter in inspect.signature(function).parameters.items()
-    }
 
 
 # Models: exports and construction
