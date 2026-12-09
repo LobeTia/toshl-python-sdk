@@ -239,8 +239,8 @@ _SYNC_CALLBACK = (
 
 def _is_async_callable(callback: object) -> bool:
     """A coroutine function, or an object whose ``__call__`` is one."""
-    return inspect.iscoroutinefunction(callback) or inspect.iscoroutinefunction(
-        getattr(callback, "__call__", None)
+    return inspect.iscoroutinefunction(callback) or (
+        callable(callback) and inspect.iscoroutinefunction(type(callback).__call__)
     )
 
 

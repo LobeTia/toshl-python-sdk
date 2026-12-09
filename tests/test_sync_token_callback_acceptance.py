@@ -115,7 +115,10 @@ def test_async_callback_is_rejected_at_construction(callback, caplog, capsys, re
 
 
 def test_async_callback_is_still_accepted_by_the_async_client():
-    sdk.AsyncToshlClient(oauth=credentials(async_callback), transport=Wire())
+    client = sdk.AsyncToshlClient(oauth=credentials(async_callback), transport=Wire())
+    closing = client.aclose()  # a mock transport closes without suspending
+    with pytest.raises(StopIteration):
+        closing.send(None)
 
 
 class ClosableAwaitable:

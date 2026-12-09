@@ -6,7 +6,6 @@ none is empty. This covers the written-out async write methods, which used to
 have no docstring at all.
 """
 
-import asyncio
 import inspect
 
 import httpx
@@ -14,6 +13,21 @@ import httpx
 import toshl_sdk as sdk
 
 TOKEN = "synthetic-personal-token-b2a1"
+
+
+def close_without_loop(client):
+    """Run ``aclose()`` to completion without an event loop.
+
+    validate.sh blocks the socketpair an asyncio loop needs; closing a client
+    over a mock transport never suspends, so the coroutine finishes at once.
+    """
+    closing = client.aclose()
+    try:
+        closing.send(None)
+    except StopIteration:
+        return
+    closing.close()
+    raise AssertionError("aclose() suspended")
 
 
 def public_methods(resource):
@@ -54,4 +68,4 @@ def test_async_resources_share_sync_docstrings():
         assert checked >= 15 + len(sync_resources)
     finally:
         sync_client.close()
-        asyncio.run(async_client.aclose())
+        close_without_loop(async_client)
