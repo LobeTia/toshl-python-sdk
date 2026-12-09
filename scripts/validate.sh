@@ -78,9 +78,10 @@ run "$venv/python" -c 'import httpx, toshl_sdk'
 if [[ $tests_only -eq 0 ]]; then
   step "lint and types (target Python 3.11)"
   cd "$repo"
-  run "$venv/ruff" check --isolated --target-version py311 src
-  run "$venv/ruff" format --check --isolated --target-version py311 src
-  run "$venv/mypy" --strict --python-version 3.11 src/toshl_sdk
+  # Settings live in [tool.ruff] and [tool.mypy] in pyproject.toml.
+  run "$venv/ruff" check src examples
+  run "$venv/ruff" format --check src examples
+  run "$venv/mypy" src/toshl_sdk examples
 
   step "public type completeness (100%)"
   cd "$work"
