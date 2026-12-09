@@ -2,7 +2,7 @@
 
 ## Product and scope
 
-Build an unofficial, typed Python SDK for Toshl Finance. Read docs/implementation-plan.md and docs/research.md before contributing. The SDK handles API transport and resource models; consuming applications own databases, analysis, and financial records. The repository is public as authorized by the owner. Never commit credentials or personal financial records; public package publication is a separate release decision. The code is licensed AGPL-3.0-only; contributions are accepted under the same license.
+Build an unofficial, typed Python SDK for Toshl Finance. Read README.md (the user-facing feature set) and docs/research.md (design decisions) before contributing. The SDK handles API transport and resource models; consuming applications own databases, analysis, and financial records. The repository is public as authorized by the owner. Never commit credentials or personal financial records; public package publication is a separate release decision. The code is licensed AGPL-3.0-only; contributions are accepted under the same license.
 
 ## Contracts
 
@@ -41,7 +41,7 @@ One issue, one branch, one PR.
 
 1. **Branch.** QA/PM creates `qa/<issue>-<topic>` from main and opens a draft PR.
 2. **Contract.** QA/PM commits docs/contracts/issue-<n>.md and its index entry above.
-3. **Tests.** The test author pushes tests/test_<topic>_acceptance.py and tests/ACCEPTANCE-<n>.md, listing every contract gap it found.
+3. **Tests.** The test author pushes tests/test_<topic>_acceptance.py and puts the handoff report (requirement-to-test map, every contract gap found, red run) in the PR description.
 4. **Review.** The test reviewer reports on the tests against the contract.
 5. **Decide.** QA/PM rules on every reviewer finding and every gap. Each gap is either frozen (added to the contract's "Decided gaps" section, with tests added by the test author) or listed in the contract's "Unspecified" section, which promises nothing. No gap is left for the implementation author to decide silently.
 6. **Freeze.** QA/PM freezes the branch head as the test baseline T.
@@ -52,10 +52,10 @@ README and other user documentation are not updated per issue; QA/PM refreshes t
 
 ## Pre-release mode (until the first release)
 
-The owner decided on 2026-12-09 that, until the first release (#11), issues follow a lighter loop: plan, tests, implementation. The full workflow above returns after the first release, and a technical-debt pass follows the backlog.
+The owner decided on 2026-12-09 that, until the first release, issues follow a lighter loop: plan, tests, implementation. The full workflow above returns after the first release. Package publication is not planned for now (#11 closed); a technical-debt pass is next.
 
 1. **Plan.** QA/PM creates `qa/<issue>-<topic>` from main. The test author drafts a short contract (docs/contracts/issue-<n>.md, at most about one page: scope, rules, decided gaps, unspecified) together with the tests; QA/PM reviews and owns it.
-2. **Tests.** Same rules as above, with no separate test-reviewer round. The test author lists gaps in ACCEPTANCE-<n>.md and decides them in the contract draft; QA/PM may overrule before freezing. QA/PM freezes that commit as T.
+2. **Tests.** Same rules as above, with no separate test-reviewer round. The test author lists gaps in the handoff report and decides them in the contract draft; QA/PM may overrule before freezing. QA/PM freezes that commit as T.
 3. **Implement and accept.** Unchanged: the implementation author builds on T without touching tests, and QA/PM runs validate.sh, pins T and merges once the required checks pass.
 
 Issues with no production behavior (test refactors, property tests, CI workflows, research decisions) may be done by a single agent. QA/PM records the re-baseline reason in the PR and pins the result.
@@ -63,7 +63,7 @@ Issues with no production behavior (test refactors, property tests, CI workflows
 ## Test budget and depth
 
 - Shared behavior is tested once, in depth, in the issue that introduces it: transport, retries, errors, privacy, logging, pagination, sync and write safety. Later issues that reuse it test it on one representative method at full depth; every other resource or method gets a few smoke cases plus the rules specific to it. Do not re-run shared grids across every resource.
-- Budget per issue: at most 150 test functions and 600 collected cases. Exceeding it needs a written justification in the ACCEPTANCE-<n>.md report, naming the cases and the defect class each extra group would catch. The test reviewer flags redundant parametrization as a finding.
+- Budget per issue: at most 150 test functions and 600 collected cases. Exceeding it needs a written justification in the handoff report, naming the cases and the defect class each extra group would catch. The test reviewer flags redundant parametrization as a finding.
 - scripts/validate.sh fails when acceptance-test branch coverage of toshl_sdk falls below 95%. Coverage, not case count, is the measure of breadth.
 
 ## Automated checks
@@ -77,7 +77,7 @@ Issues with no production behavior (test refactors, property tests, CI workflows
 
 ## GitHub issue tracking
 
-GitHub issues are the source of truth for additional work: https://github.com/LobeTia/toshl-python-sdk/issues. Include the issue number in the branch and PR. Do not silently expand scope or start the whole roadmap. Current backlog, in order: #31 tooling sub-issues (#32 to #37), #26 account writes, #27 budget writes, #28 repeating-entry and transfer writes, #10 OAuth, #9 async, #11 releases (with the README and docs refresh).
+GitHub issues are the source of truth for additional work: https://github.com/LobeTia/toshl-python-sdk/issues. Include the issue number in the branch and PR. Do not silently expand scope or start the whole roadmap. The initial backlog is done (as of 2026-12-09): reads, pagination, incremental sync, all writes, OAuth (#10), the async client (#9), and the #31 tooling. New work starts as a new issue.
 
 ## Engineering practices
 
