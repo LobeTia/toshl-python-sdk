@@ -5,7 +5,8 @@
 # Builds the wheel and sdist, installs the wheel into a fresh venv with the
 # pinned tools, lints and type-checks for Python 3.11, runs the acceptance
 # tests from a copy outside the checkout with sockets disabled, and runs any
-# examples/*.py offline.
+# examples/*.py offline. Examples may import only the standard library,
+# toshl_sdk and httpx (its runtime dependency, for mock transports).
 #
 # Silent on success: no output, exit 0. On failure it prints only the failing
 # step and its output (test failures are capped), then exits non-zero.
@@ -93,7 +94,7 @@ if [[ ${#examples[@]} -gt 0 ]]; then
   import_check='import ast, sys
 path = sys.argv[1]
 tree = ast.parse(open(path, encoding="utf-8").read(), path)
-allowed = set(sys.stdlib_module_names) | {"toshl_sdk", "__future__"}
+allowed = set(sys.stdlib_module_names) | {"toshl_sdk", "httpx", "__future__"}
 for node in ast.walk(tree):
     names = []
     if isinstance(node, ast.Import):
@@ -102,7 +103,7 @@ for node in ast.walk(tree):
         names = [node.module]
     for name in names:
         if name.split(".")[0] not in allowed:
-            sys.exit(f"{path}: imports {name}, outside stdlib and toshl_sdk")
+            sys.exit(f"{path}: imports {name}, outside stdlib, toshl_sdk and httpx")
 '
   for example in "${examples[@]}"; do
     run "$venv/python" -I -c "$import_check" "$example"

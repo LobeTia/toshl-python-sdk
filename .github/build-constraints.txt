@@ -1,0 +1,5 @@
+# Build backend pin for release builds (docs/release-policy.md). build itself
+# is pinned in ci-requirements.txt; pyproject.toml keeps the compatible
+# hatchling range for source installs. Pass this file as PIP_CONSTRAINT so the
+# isolated build environment uses exactly this backend.
+hatchling==1.33.0
