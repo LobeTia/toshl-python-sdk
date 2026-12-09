@@ -101,11 +101,12 @@ def _twin_call(
 ) -> Callable[[_Method], _Method]:
     """The coroutine twin of a sync method, run by ``impl(self, **arguments)``.
 
-    The decorated stub only declares the public signature; the twin replaces it.
+    The decorated stub (body ``...``) only declares the public signature for
+    type checkers; the twin replaces it, so the stub itself is never used.
     """
     signature = inspect.signature(sync)
 
-    def decorate(stub: _Method) -> _Method:
+    def decorate(_: _Method) -> _Method:
         async def method(*args: Any, **kwargs: Any) -> Any:
             owner, arguments = _arguments(signature, args, kwargs)
             return await impl(owner, **arguments)
@@ -121,12 +122,12 @@ def _twin_plain(
 ) -> Callable[[_Method], _Method]:
     """The twin of a method that returns an async iterator or sync run.
 
-    Plain methods validate at call time. The decorated stub only declares the
-    public signature; the twin replaces it.
+    Plain methods validate at call time. The decorated stub (body ``...``)
+    only declares the public signature; the twin replaces it.
     """
     signature = inspect.signature(sync)
 
-    def decorate(stub: _Method) -> _Method:
+    def decorate(_: _Method) -> _Method:
         def method(*args: Any, **kwargs: Any) -> Any:
             owner, arguments = _arguments(signature, args, kwargs)
             return impl(owner, **arguments)
@@ -212,8 +213,7 @@ class _AsyncAccounts(_AccountsSpec, _AsyncReadResource[Account]):
         await self._transport.write(self._delete_plan(record, id))
 
     @_twin_call(_Accounts.get, _AsyncReadResource._get)
-    async def get(self, id: str) -> Account:
-        raise NotImplementedError
+    async def get(self, id: str) -> Account: ...
 
     @_twin_call(_Accounts.list, _AsyncReadResource._list_impl)
     async def list(
@@ -225,8 +225,7 @@ class _AsyncAccounts(_AccountsSpec, _AsyncReadResource[Account]):
         include_deleted: bool | None = None,
         ids: Sequence[str] | None = None,
         status: str | None = None,
-    ) -> builtins.list[Account]:
-        raise NotImplementedError
+    ) -> builtins.list[Account]: ...
 
     @_twin_call(_Accounts.list_page, _AsyncReadResource._list_page_impl)
     async def list_page(
@@ -238,8 +237,7 @@ class _AsyncAccounts(_AccountsSpec, _AsyncReadResource[Account]):
         include_deleted: bool | None = None,
         ids: Sequence[str] | None = None,
         status: str | None = None,
-    ) -> Page[Account]:
-        raise NotImplementedError
+    ) -> Page[Account]: ...
 
     @_twin_plain(_Accounts.iter_pages, _AsyncReadResource._iter_pages_impl)
     def iter_pages(
@@ -252,8 +250,7 @@ class _AsyncAccounts(_AccountsSpec, _AsyncReadResource[Account]):
         ids: Sequence[str] | None = None,
         status: str | None = None,
         max_pages: int = 10000,
-    ) -> AsyncGenerator[Page[Account], None]:
-        raise NotImplementedError
+    ) -> AsyncGenerator[Page[Account], None]: ...
 
     @_twin_plain(_Accounts.iter_all, _AsyncReadResource._iter_all_impl)
     def iter_all(
@@ -266,8 +263,7 @@ class _AsyncAccounts(_AccountsSpec, _AsyncReadResource[Account]):
         ids: Sequence[str] | None = None,
         status: str | None = None,
         max_pages: int = 10000,
-    ) -> AsyncGenerator[Account, None]:
-        raise NotImplementedError
+    ) -> AsyncGenerator[Account, None]: ...
 
     @_twin_plain(_Accounts.sync, _AsyncReadResource._sync_impl)
     def sync(
@@ -276,8 +272,7 @@ class _AsyncAccounts(_AccountsSpec, _AsyncReadResource[Account]):
         checkpoint: SyncCheckpoint | None = None,
         per_page: int = 200,
         max_pages: int = 10000,
-    ) -> AsyncSyncRun[Account]:
-        raise NotImplementedError
+    ) -> AsyncSyncRun[Account]: ...
 
 
 class _AsyncCategories(_CategoriesSpec, _AsyncReadResource[Category]):
@@ -302,8 +297,7 @@ class _AsyncCategories(_CategoriesSpec, _AsyncReadResource[Category]):
         await self._transport.write(self._delete_plan(record, id))
 
     @_twin_call(_Categories.get, _AsyncReadResource._get)
-    async def get(self, id: str) -> Category:
-        raise NotImplementedError
+    async def get(self, id: str) -> Category: ...
 
     @_twin_call(_Categories.list, _AsyncReadResource._list_impl)
     async def list(
@@ -316,8 +310,7 @@ class _AsyncCategories(_CategoriesSpec, _AsyncReadResource[Category]):
         ids: Sequence[str] | None = None,
         type: str | None = None,
         search: str | None = None,
-    ) -> builtins.list[Category]:
-        raise NotImplementedError
+    ) -> builtins.list[Category]: ...
 
     @_twin_call(_Categories.list_page, _AsyncReadResource._list_page_impl)
     async def list_page(
@@ -330,8 +323,7 @@ class _AsyncCategories(_CategoriesSpec, _AsyncReadResource[Category]):
         ids: Sequence[str] | None = None,
         type: str | None = None,
         search: str | None = None,
-    ) -> Page[Category]:
-        raise NotImplementedError
+    ) -> Page[Category]: ...
 
     @_twin_plain(_Categories.iter_pages, _AsyncReadResource._iter_pages_impl)
     def iter_pages(
@@ -345,8 +337,7 @@ class _AsyncCategories(_CategoriesSpec, _AsyncReadResource[Category]):
         type: str | None = None,
         search: str | None = None,
         max_pages: int = 10000,
-    ) -> AsyncGenerator[Page[Category], None]:
-        raise NotImplementedError
+    ) -> AsyncGenerator[Page[Category], None]: ...
 
     @_twin_plain(_Categories.iter_all, _AsyncReadResource._iter_all_impl)
     def iter_all(
@@ -360,8 +351,7 @@ class _AsyncCategories(_CategoriesSpec, _AsyncReadResource[Category]):
         type: str | None = None,
         search: str | None = None,
         max_pages: int = 10000,
-    ) -> AsyncGenerator[Category, None]:
-        raise NotImplementedError
+    ) -> AsyncGenerator[Category, None]: ...
 
     @_twin_plain(_Categories.sync, _AsyncReadResource._sync_impl)
     def sync(
@@ -370,8 +360,7 @@ class _AsyncCategories(_CategoriesSpec, _AsyncReadResource[Category]):
         checkpoint: SyncCheckpoint | None = None,
         per_page: int = 200,
         max_pages: int = 10000,
-    ) -> AsyncSyncRun[Category]:
-        raise NotImplementedError
+    ) -> AsyncSyncRun[Category]: ...
 
 
 class _AsyncTags(_TagsSpec, _AsyncReadResource[Tag]):
@@ -396,8 +385,7 @@ class _AsyncTags(_TagsSpec, _AsyncReadResource[Tag]):
         await self._transport.write(self._delete_plan(record, id))
 
     @_twin_call(_Tags.get, _AsyncReadResource._get)
-    async def get(self, id: str) -> Tag:
-        raise NotImplementedError
+    async def get(self, id: str) -> Tag: ...
 
     @_twin_call(_Tags.list, _AsyncReadResource._list_impl)
     async def list(
@@ -414,8 +402,7 @@ class _AsyncTags(_TagsSpec, _AsyncReadResource[Tag]):
         used_with_tags: Sequence[str] | None = None,
         used_with_tags_min: int | None = None,
         used_with_categories: Sequence[str] | None = None,
-    ) -> builtins.list[Tag]:
-        raise NotImplementedError
+    ) -> builtins.list[Tag]: ...
 
     @_twin_call(_Tags.list_page, _AsyncReadResource._list_page_impl)
     async def list_page(
@@ -432,8 +419,7 @@ class _AsyncTags(_TagsSpec, _AsyncReadResource[Tag]):
         used_with_tags: Sequence[str] | None = None,
         used_with_tags_min: int | None = None,
         used_with_categories: Sequence[str] | None = None,
-    ) -> Page[Tag]:
-        raise NotImplementedError
+    ) -> Page[Tag]: ...
 
     @_twin_plain(_Tags.iter_pages, _AsyncReadResource._iter_pages_impl)
     def iter_pages(
@@ -451,8 +437,7 @@ class _AsyncTags(_TagsSpec, _AsyncReadResource[Tag]):
         used_with_tags_min: int | None = None,
         used_with_categories: Sequence[str] | None = None,
         max_pages: int = 10000,
-    ) -> AsyncGenerator[Page[Tag], None]:
-        raise NotImplementedError
+    ) -> AsyncGenerator[Page[Tag], None]: ...
 
     @_twin_plain(_Tags.iter_all, _AsyncReadResource._iter_all_impl)
     def iter_all(
@@ -470,8 +455,7 @@ class _AsyncTags(_TagsSpec, _AsyncReadResource[Tag]):
         used_with_tags_min: int | None = None,
         used_with_categories: Sequence[str] | None = None,
         max_pages: int = 10000,
-    ) -> AsyncGenerator[Tag, None]:
-        raise NotImplementedError
+    ) -> AsyncGenerator[Tag, None]: ...
 
     @_twin_plain(_Tags.sync, _AsyncReadResource._sync_impl)
     def sync(
@@ -480,8 +464,7 @@ class _AsyncTags(_TagsSpec, _AsyncReadResource[Tag]):
         checkpoint: SyncCheckpoint | None = None,
         per_page: int = 50,
         max_pages: int = 10000,
-    ) -> AsyncSyncRun[Tag]:
-        raise NotImplementedError
+    ) -> AsyncSyncRun[Tag]: ...
 
 
 class _AsyncEntries(_EntriesSpec, _AsyncReadResource[Entry]):
@@ -520,8 +503,7 @@ class _AsyncEntries(_EntriesSpec, _AsyncReadResource[Entry]):
         await self._transport.write(plan)
 
     @_twin_call(_Entries.get, _AsyncReadResource._get)
-    async def get(self, id: str) -> Entry:
-        raise NotImplementedError
+    async def get(self, id: str) -> Entry: ...
 
     @_twin_call(_Entries.list, _AsyncReadResource._list_impl)
     async def list(
@@ -545,8 +527,7 @@ class _AsyncEntries(_EntriesSpec, _AsyncReadResource[Entry]):
         parent: str | None = None,
         search: str | None = None,
         expand: bool | None = None,
-    ) -> builtins.list[Entry]:
-        raise NotImplementedError
+    ) -> builtins.list[Entry]: ...
 
     @_twin_call(_Entries.list_page, _AsyncReadResource._list_page_impl)
     async def list_page(
@@ -570,8 +551,7 @@ class _AsyncEntries(_EntriesSpec, _AsyncReadResource[Entry]):
         parent: str | None = None,
         search: str | None = None,
         expand: bool | None = None,
-    ) -> Page[Entry]:
-        raise NotImplementedError
+    ) -> Page[Entry]: ...
 
     @_twin_plain(_Entries.iter_pages, _AsyncReadResource._iter_pages_impl)
     def iter_pages(
@@ -596,8 +576,7 @@ class _AsyncEntries(_EntriesSpec, _AsyncReadResource[Entry]):
         search: str | None = None,
         expand: bool | None = None,
         max_pages: int = 10000,
-    ) -> AsyncGenerator[Page[Entry], None]:
-        raise NotImplementedError
+    ) -> AsyncGenerator[Page[Entry], None]: ...
 
     @_twin_plain(_Entries.iter_all, _AsyncReadResource._iter_all_impl)
     def iter_all(
@@ -622,8 +601,7 @@ class _AsyncEntries(_EntriesSpec, _AsyncReadResource[Entry]):
         search: str | None = None,
         expand: bool | None = None,
         max_pages: int = 10000,
-    ) -> AsyncGenerator[Entry, None]:
-        raise NotImplementedError
+    ) -> AsyncGenerator[Entry, None]: ...
 
     @_twin_plain(_Entries.sync, _AsyncReadResource._sync_impl)
     def sync(
@@ -634,8 +612,7 @@ class _AsyncEntries(_EntriesSpec, _AsyncReadResource[Entry]):
         checkpoint: SyncCheckpoint | None = None,
         per_page: int = 200,
         max_pages: int = 10000,
-    ) -> AsyncSyncRun[Entry]:
-        raise NotImplementedError
+    ) -> AsyncSyncRun[Entry]: ...
 
 
 class _AsyncBudgets(_BudgetsSpec, _AsyncReadResource[Budget]):
@@ -658,8 +635,7 @@ class _AsyncBudgets(_BudgetsSpec, _AsyncReadResource[Budget]):
         await self._transport.write(self._delete_plan(id, confirm_linked_effects))
 
     @_twin_call(_Budgets.get, _AsyncReadResource._get)
-    async def get(self, id: str) -> Budget:
-        raise NotImplementedError
+    async def get(self, id: str) -> Budget: ...
 
     @_twin_call(_Budgets.list, _AsyncReadResource._list_impl)
     async def list(
@@ -679,8 +655,7 @@ class _AsyncBudgets(_BudgetsSpec, _AsyncReadResource[Budget]):
         expand: bool | None = None,
         has_problem: bool | None = None,
         one_iteration_only: bool | None = None,
-    ) -> builtins.list[Budget]:
-        raise NotImplementedError
+    ) -> builtins.list[Budget]: ...
 
     @_twin_call(_Budgets.list_page, _AsyncReadResource._list_page_impl)
     async def list_page(
@@ -700,8 +675,7 @@ class _AsyncBudgets(_BudgetsSpec, _AsyncReadResource[Budget]):
         expand: bool | None = None,
         has_problem: bool | None = None,
         one_iteration_only: bool | None = None,
-    ) -> Page[Budget]:
-        raise NotImplementedError
+    ) -> Page[Budget]: ...
 
     @_twin_plain(_Budgets.iter_pages, _AsyncReadResource._iter_pages_impl)
     def iter_pages(
@@ -722,8 +696,7 @@ class _AsyncBudgets(_BudgetsSpec, _AsyncReadResource[Budget]):
         has_problem: bool | None = None,
         one_iteration_only: bool | None = None,
         max_pages: int = 10000,
-    ) -> AsyncGenerator[Page[Budget], None]:
-        raise NotImplementedError
+    ) -> AsyncGenerator[Page[Budget], None]: ...
 
     @_twin_plain(_Budgets.iter_all, _AsyncReadResource._iter_all_impl)
     def iter_all(
@@ -744,8 +717,7 @@ class _AsyncBudgets(_BudgetsSpec, _AsyncReadResource[Budget]):
         has_problem: bool | None = None,
         one_iteration_only: bool | None = None,
         max_pages: int = 10000,
-    ) -> AsyncGenerator[Budget, None]:
-        raise NotImplementedError
+    ) -> AsyncGenerator[Budget, None]: ...
 
     @_twin_plain(_Budgets.sync, _AsyncReadResource._sync_impl)
     def sync(
@@ -756,8 +728,7 @@ class _AsyncBudgets(_BudgetsSpec, _AsyncReadResource[Budget]):
         checkpoint: SyncCheckpoint | None = None,
         per_page: int = 200,
         max_pages: int = 10000,
-    ) -> AsyncSyncRun[Budget]:
-        raise NotImplementedError
+    ) -> AsyncSyncRun[Budget]: ...
 
 
 class _AsyncBudgetHistory(_HistorySpec):
@@ -805,8 +776,7 @@ class _AsyncBudgetHistory(_HistorySpec):
         from_date: datetime.date | None = None,
         page: int = 0,
         per_page: int = 200,
-    ) -> builtins.list[BudgetHistory]:
-        raise NotImplementedError
+    ) -> builtins.list[BudgetHistory]: ...
 
     @_twin_call(_BudgetHistory.list_page, _list_page_impl)
     async def list_page(
@@ -817,8 +787,7 @@ class _AsyncBudgetHistory(_HistorySpec):
         from_date: datetime.date | None = None,
         page: int = 0,
         per_page: int = 200,
-    ) -> Page[BudgetHistory]:
-        raise NotImplementedError
+    ) -> Page[BudgetHistory]: ...
 
     @_twin_plain(_BudgetHistory.iter_pages, _iter_pages_impl)
     def iter_pages(
@@ -830,8 +799,7 @@ class _AsyncBudgetHistory(_HistorySpec):
         page: int = 0,
         per_page: int = 200,
         max_pages: int = 10000,
-    ) -> AsyncGenerator[Page[BudgetHistory], None]:
-        raise NotImplementedError
+    ) -> AsyncGenerator[Page[BudgetHistory], None]: ...
 
     @_twin_plain(_BudgetHistory.iter_all, _iter_all_impl)
     def iter_all(
@@ -843,8 +811,7 @@ class _AsyncBudgetHistory(_HistorySpec):
         page: int = 0,
         per_page: int = 200,
         max_pages: int = 10000,
-    ) -> AsyncGenerator[BudgetHistory, None]:
-        raise NotImplementedError
+    ) -> AsyncGenerator[BudgetHistory, None]: ...
 
 
 class _AsyncCurrencies(_CurrenciesSpec):
@@ -862,8 +829,7 @@ class _AsyncCurrencies(_CurrenciesSpec):
         currencies: Sequence[str] | None = None,
         since: str | None = None,
         types: str | None = None,
-    ) -> builtins.list[SupportedCurrency]:
-        raise NotImplementedError
+    ) -> builtins.list[SupportedCurrency]: ...
 
 
 class _AsyncSummary(_SummarySpec):
@@ -889,8 +855,7 @@ class _AsyncSummary(_SummarySpec):
         exclude_tags: Sequence[str] | None = None,
         exclude_locations: Sequence[str] | None = None,
         search: str | None = None,
-    ) -> Summary:
-        raise NotImplementedError
+    ) -> Summary: ...
 
 
 class _AsyncMe:

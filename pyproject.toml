@@ -62,6 +62,12 @@ target-version = "py311"
 strict = true
 python_version = "3.11"
 
+[[tool.mypy.overrides]]
+# The async read methods are signature stubs with a ``...`` body that a
+# decorator replaces with the sync twin's implementation.
+module = ["toshl_sdk._async_resources"]
+disable_error_code = ["empty-body"]
+
 [tool.mutmut]
 # Weekly advisory mutation run (.github/workflows/mutation.yml). Mirrors the
 # validate.sh test semantics: sockets disabled, pytest-socket loaded explicitly.
