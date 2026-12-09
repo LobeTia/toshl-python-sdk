@@ -31,6 +31,7 @@ from _support import (
     assert_unchained,
     cycle_dict,
     cycle_list,
+    in_depth,
     reply,
     texts,
     wire_json,
@@ -1924,8 +1925,17 @@ STATUS_ERRORS = [
 ]
 
 
-@pytest.mark.parametrize("kind", WRITES)
-@pytest.mark.parametrize("status, exception", STATUS_ERRORS)
+# Write safety in depth on create; update and delete share the write path and
+# run a smoke set (here and in the two transport grids below).
+@pytest.mark.parametrize(
+    "kind,status,exception",
+    in_depth(
+        WRITES,
+        STATUS_ERRORS,
+        {"create"},
+        [(409, errors.ConflictError), (503, errors.ServerError)],
+    ),
+)
 def test_write_http_errors_are_never_retried(kind, status, exception):
     sleeps = []
     headers = [
@@ -2058,8 +2068,10 @@ def assert_outcome_unknown(error, kind, transport_error):
     assert SECRET not in texts(error)
 
 
-@pytest.mark.parametrize("kind", WRITES)
-@pytest.mark.parametrize("exc_type", OUTCOME_UNKNOWN)
+@pytest.mark.parametrize(
+    "kind,exc_type",
+    in_depth(WRITES, OUTCOME_UNKNOWN, {"create"}, [httpx.ReadTimeout, OSError]),
+)
 def test_write_other_transport_failures_are_outcome_unknown(kind, exc_type):
     sleeps = []
     wire = Wire(write_steps(kind, exc_type))
@@ -2071,10 +2083,23 @@ def test_write_other_transport_failures_are_outcome_unknown(kind, exc_type):
     assert sleeps == []
 
 
-@pytest.mark.parametrize("kind", WRITES)
-@pytest.mark.parametrize("status", [200, 201, 204, 400, 404, 409, 429, 500, 503])
+BODY_FAILURES = [
+    (status, exc_type)
+    for status in [200, 201, 204, 400, 404, 409, 429, 500, 503]
+    for exc_type in [
+        httpx.ReadError,
+        httpx.ReadTimeout,
+        httpx.RemoteProtocolError,
+        OSError,
+    ]
+]
+
+
 @pytest.mark.parametrize(
-    "exc_type", [httpx.ReadError, httpx.ReadTimeout, httpx.RemoteProtocolError, OSError]
+    "kind,status,exc_type",
+    in_depth(
+        WRITES, BODY_FAILURES, {"create"}, [(200, httpx.ReadError), (500, OSError)]
+    ),
 )
 def test_write_failure_while_reading_the_response_is_outcome_unknown(
     kind, status, exc_type
