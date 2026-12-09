@@ -24,6 +24,34 @@ class _MeResource:
         return _parse_profile(self._transport.get("/me"))
 
 
+def _check_arguments(
+    token: object,
+    oauth: object,
+    http_client: object,
+    transport: object,
+    retry: RetryPolicy | None,
+) -> RetryPolicy:
+    """Validate the constructor arguments both clients share; return the policy."""
+    if token is not None and oauth is not None:
+        raise ValueError("Supply either token or oauth, not both.")
+    if oauth is not None:
+        if not isinstance(oauth, OAuthCredentials):
+            raise TypeError("oauth must be OAuthCredentials or None.")
+    elif token is None:
+        raise TypeError("Supply a personal token or oauth credentials.")
+    elif not isinstance(token, str):
+        raise TypeError("Token must be a string.")
+    elif not token.strip():
+        raise ValueError("Token must not be blank.")
+    if http_client is not None and transport is not None:
+        raise ValueError("Supply either http_client or transport, not both.")
+    if retry is None:
+        return RetryPolicy()
+    if not isinstance(retry, RetryPolicy):
+        raise TypeError("retry must be a RetryPolicy or None.")
+    return retry
+
+
 class ToshlClient:
     """Reusable Toshl client. Injected HTTP clients remain caller-owned.
 
@@ -42,23 +70,7 @@ class ToshlClient:
         timeout: httpx.Timeout | float | None = None,
         retry: RetryPolicy | None = None,
     ) -> None:
-        if token is not None and oauth is not None:
-            raise ValueError("Supply either token or oauth, not both.")
-        if oauth is not None:
-            if not isinstance(oauth, OAuthCredentials):
-                raise TypeError("oauth must be OAuthCredentials or None.")
-        elif token is None:
-            raise TypeError("Supply a personal token or oauth credentials.")
-        elif not isinstance(token, str):
-            raise TypeError("Token must be a string.")
-        elif not token.strip():
-            raise ValueError("Token must not be blank.")
-        if http_client is not None and transport is not None:
-            raise ValueError("Supply either http_client or transport, not both.")
-        if retry is None:
-            retry = RetryPolicy()
-        elif not isinstance(retry, RetryPolicy):
-            raise TypeError("retry must be a RetryPolicy or None.")
+        retry = _check_arguments(token, oauth, http_client, transport, retry)
         self._transport = _Transport(
             token, oauth, http_client, transport, timeout, retry
         )

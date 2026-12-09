@@ -7,7 +7,7 @@ from typing import Generic, Literal, TypeVar
 from urllib.parse import unquote_plus
 
 from ._rate_limit import RateLimit, _parse_rate_limit
-from ._transport import _Transport
+from ._transport import _Reply, _Transport
 from .errors import PaginationError, ResponseDecodeError
 
 _T = TypeVar("_T")
@@ -264,57 +264,43 @@ def _check_max_pages(max_pages: int) -> None:
         raise ValueError("max_pages must be at least 1.")
 
 
-class _Paginator(Generic[_T]):
-    """Resource-agnostic pages of a JSON array resource at ``path``.
+class _PagerCore(Generic[_T]):
+    """Everything about pages that is not I/O, shared by both paginators.
 
     ``query`` is the effective query, including ``page``; ``parse`` turns one
-    array element into a model; link keys in ``ignore`` are never taken over. Requests and retries go through ``_Transport``.
+    array element into a model; link keys in ``ignore`` are never taken over.
     """
 
     def __init__(
         self,
-        transport: _Transport,
         path: str,
         query: dict[str, str],
         parse: Callable[[object], _T],
-        ignore: frozenset[str] = frozenset(),
+        ignore: frozenset[str],
     ) -> None:
-        self._transport = transport
         self._path = path
         self._query = query
         self._parse = parse
         self._ignore = ignore
 
-    def page(self) -> Page[_T]:
-        """Fetch the requested page only; Link targets are never followed."""
-        return self._fetch(self._query)[0]
-
-    def pages(self, max_pages: int) -> Generator[Page[_T], None, None]:
-        query = self._query
-        visited = {int(query["page"])}
-        received = 0
-        while True:
-            page, follow = self._fetch(query)
-            received += 1
-            yield page
-            if follow is None:
-                return
-            if isinstance(follow, str):
-                raise PaginationError(follow)
-            if follow.page in visited:
-                raise PaginationError("repeated")
-            if received >= max_pages:
-                raise PaginationError("limit")
-            visited.add(follow.page)
-            query = self._next_query(follow)
-
-    def items(self, max_pages: int) -> Iterator[_T]:
-        pages = self.pages(max_pages)
-        try:
-            for page in pages:
-                yield from page.items
-        finally:
-            pages.close()
+    def _advance(
+        self,
+        follow: _Link | _Reason | None,
+        visited: set[int],
+        received: int,
+        max_pages: int,
+    ) -> dict[str, str] | None:
+        """The query of the next page, None after the last; raises on defects."""
+        if follow is None:
+            return None
+        if isinstance(follow, str):
+            raise PaginationError(follow)
+        if follow.page in visited:
+            raise PaginationError("repeated")
+        if received >= max_pages:
+            raise PaginationError("limit")
+        visited.add(follow.page)
+        return self._next_query(follow)
 
     def _next_query(self, link: _Link) -> dict[str, str]:
         """Effective filters win: replace only page, append unknown link keys."""
@@ -324,8 +310,9 @@ class _Paginator(Generic[_T]):
                 query[key] = value
         return query
 
-    def _fetch(self, query: dict[str, str]) -> tuple[Page[_T], _Link | _Reason | None]:
-        reply = self._transport.fetch(self._path, query)
+    def _build(
+        self, reply: _Reply, query: dict[str, str]
+    ) -> tuple[Page[_T], _Link | _Reason | None]:
         if not isinstance(reply.data, list):
             raise ResponseDecodeError("Expected resource array.")
         items = [self._parse(item) for item in reply.data]
@@ -354,3 +341,49 @@ class _Paginator(Generic[_T]):
             toshl_modified=modified[0] if len(modified) == 1 and modified[0] else None,
         )
         return page, follow
+
+
+class _Paginator(_PagerCore[_T]):
+    """Resource-agnostic pages of a JSON array resource at ``path``.
+
+    Requests and retries go through ``_Transport``.
+    """
+
+    def __init__(
+        self,
+        transport: _Transport,
+        path: str,
+        query: dict[str, str],
+        parse: Callable[[object], _T],
+        ignore: frozenset[str] = frozenset(),
+    ) -> None:
+        super().__init__(path, query, parse, ignore)
+        self._transport = transport
+
+    def page(self) -> Page[_T]:
+        """Fetch the requested page only; Link targets are never followed."""
+        return self._fetch(self._query)[0]
+
+    def pages(self, max_pages: int) -> Generator[Page[_T], None, None]:
+        query = self._query
+        visited = {int(query["page"])}
+        received = 0
+        while True:
+            page, follow = self._fetch(query)
+            received += 1
+            yield page
+            following = self._advance(follow, visited, received, max_pages)
+            if following is None:
+                return
+            query = following
+
+    def items(self, max_pages: int) -> Iterator[_T]:
+        pages = self.pages(max_pages)
+        try:
+            for page in pages:
+                yield from page.items
+        finally:
+            pages.close()
+
+    def _fetch(self, query: dict[str, str]) -> tuple[Page[_T], _Link | _Reason | None]:
+        return self._build(self._transport.fetch(self._path, query), query)
