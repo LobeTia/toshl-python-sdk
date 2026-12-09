@@ -3,6 +3,7 @@
 Synthetic data only, no network. Each test names the rule it covers.
 """
 
+import inspect
 import typing
 
 import toshl_sdk as sdk
@@ -69,3 +70,26 @@ def test_api7_entry_spec_names_have_no_aliases():
         assert old not in sdk.__all__
     for new in ("EntryRepeatSpec", "EntryTransactionSpec"):
         assert new in sdk.__all__
+
+
+def test_api8_keep_is_public_and_the_from_default():
+    assert isinstance(sdk.KEEP, sdk.Keep)
+    assert list(sdk.Keep) == [sdk.KEEP]
+    builders = (
+        sdk.EntryUpdate.from_entry,
+        sdk.CategoryUpdate.from_category,
+        sdk.TagUpdate.from_tag,
+        sdk.AccountUpdate.from_account,
+        sdk.BudgetUpdate.from_budget,
+    )
+    for builder in builders:
+        keywords = [
+            parameter
+            for parameter in inspect.signature(builder).parameters.values()
+            if parameter.kind is inspect.Parameter.KEYWORD_ONLY
+        ]
+        assert keywords, builder
+        for parameter in keywords:
+            assert parameter.default is sdk.KEEP, (builder, parameter.name)
+            hints = typing.get_type_hints(builder)
+            assert sdk.Keep in typing.get_args(hints[parameter.name])

@@ -48,9 +48,10 @@ from ._profile import Profile
 from ._rate_limit import RateLimit
 from ._retry import RetryPolicy
 from ._sync import SyncCheckpoint, SyncRun
-from ._write_core import Scope
+from ._write_core import KEEP, Keep, Scope
 
 __all__ = [
+    "KEEP",
     "Account",
     "AccountCreate",
     "AccountCreated",
@@ -79,6 +80,7 @@ __all__ = [
     "EntryTransaction",
     "EntryTransactionSpec",
     "EntryUpdate",
+    "Keep",
     "OAuthCredentials",
     "OAuthToken",
     "Page",

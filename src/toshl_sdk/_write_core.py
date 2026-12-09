@@ -4,6 +4,7 @@ Custom data, IDs and response bodies never appear in a repr, str or exception
 message of anything here.
 """
 
+import enum
 import json
 import re
 from collections.abc import Callable, Mapping
@@ -15,6 +16,21 @@ from urllib.parse import unquote
 from . import errors
 from ._json import _decode
 from ._models import Currency
+
+
+class Keep(enum.Enum):
+    """Type of ``KEEP``, the default of every ``from_*`` keyword.
+
+    ``KEEP`` means "keep the value that was read". Wrappers around
+    ``EntryUpdate.from_entry`` and the other ``from_*`` builders can take
+    ``str | None | Keep = KEEP`` and pass it through unchanged.
+    """
+
+    KEEP = enum.auto()
+
+
+KEEP = Keep.KEEP
+"""Keep the read value: the default of every ``from_*`` keyword."""
 
 Scope = Literal["one", "tail", "all"]
 """Which iterations of a repeating entry or budget a write affects."""
