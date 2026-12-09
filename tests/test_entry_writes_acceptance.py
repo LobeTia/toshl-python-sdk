@@ -406,12 +406,15 @@ def test_entry_create_signature_is_keyword_only():
         "tags",
         "completed",
         "custom",
+        # Issue #28 adds the repeat rule and the transfer companion.
+        "repeat",
+        "transaction",
     }
     for name, parameter in parameters.items():
         assert parameter.kind is inspect.Parameter.KEYWORD_ONLY, name
     for name in ["amount", "currency", "date", "account", "category"]:
         assert parameters[name].default is inspect.Parameter.empty, name
-    for name in ["desc", "tags", "completed", "custom"]:
+    for name in ["desc", "tags", "completed", "custom", "repeat", "transaction"]:
         assert parameters[name].default is None, name
 
 
