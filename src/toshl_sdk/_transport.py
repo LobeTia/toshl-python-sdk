@@ -184,7 +184,7 @@ class _Transport:
         prove the request was not sent raise the read-path transport errors;
         any other transport failure raises ``WriteOutcomeUnknown``.
         """
-        request = self._request(method, path, params, content)
+        request = self._request(method, path, params or None, content)
         response = self._send(request, (method, entry_id, resource_id))
         try:
             self.rate_limit = _parse_rate_limit(response.headers)

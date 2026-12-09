@@ -15,7 +15,7 @@ from typing import Self
 from urllib.parse import unquote
 
 from . import errors
-from ._entry_models import Entry, _parse_entry
+from ._entry_models import Entry, EntryRepeat, EntryTransaction, _parse_entry
 from ._models import Currency
 from ._resources import _segment, _sequence
 from ._transport import _decode
@@ -29,6 +29,12 @@ _READ_ONLY_IMAGE_KEYS = frozenset({"path", "filename", "type", "status"})
 _LOCATION_PREFIXES = ("https://api.toshl.com/entries/", "/entries/")
 _LOCATION_SEGMENT = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@%-]+")
 _JSON_SPACE = b" \t\r\n"
+_FREQUENCIES = ("daily", "weekly", "monthly", "yearly")
+_SCOPES = ("one", "tail", "all")
+_MAX_INTERVAL = 127
+# Extra keys of a read repeat: sent back, or (template_*) dropped as read-only.
+_REPEAT_SENT = ("byday", "bymonthday", "bysetpos", "entries")
+_REPEAT_DROPPED = ("template_start", "template_end")
 
 
 class _Missing(enum.Enum):
@@ -71,6 +77,44 @@ def _name(value: object) -> str:
         raise TypeError("Account and category must be strings.")
     if not value.strip():
         raise ValueError("Account and category must not be blank.")
+    return value
+
+
+def _text(value: object) -> str:
+    if not isinstance(value, str):
+        raise TypeError("Repeat rule text must be a string.")
+    if not value.strip():
+        raise ValueError("Repeat rule text must not be blank.")
+    return value
+
+
+def _rule_int(value: object, low: int, high: int | None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError("Repeat rule numbers must be ints.")
+    if value < low or (high is not None and value > high):
+        raise ValueError("Repeat rule number is out of range.")
+    return int(value)
+
+
+def _rate(value: object) -> Decimal | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (Decimal, int)):
+        raise TypeError("Rate must be a Decimal or an int.")
+    number = Decimal(value)
+    if not number.is_finite() or number <= 0:
+        raise ValueError("Rate must be finite and greater than 0.")
+    return number
+
+
+def _scope(value: object) -> str | None:
+    """Validated update or delete scope; None when not given."""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError("Scope must be a string.")
+    if value not in _SCOPES:
+        raise ValueError("Scope must be 'one', 'tail' or 'all'.")
     return value
 
 
@@ -178,8 +222,95 @@ def _body(fields: dict[str, object]) -> bytes:
 
 
 @dataclass(frozen=True, kw_only=True, eq=False, repr=False)
+class RepeatRule:
+    """Repeat rule of a new entry; validated at construction.
+
+    ``count`` can be given instead of ``end``, never both. ``byday``,
+    ``bymonthday`` and ``bysetpos`` are sent as written: the server may answer
+    400 for a syntax it does not accept.
+    """
+
+    start: datetime.date
+    frequency: str
+    interval: int
+    end: datetime.date | None = None
+    count: int | None = None
+    byday: str | None = None
+    bymonthday: str | None = None
+    bysetpos: str | None = None
+
+    def __post_init__(self) -> None:
+        start = _day(self.start)
+        end = None if self.end is None else _day(self.end)
+        if not isinstance(self.frequency, str):
+            raise TypeError("Frequency must be a string.")
+        if self.frequency not in _FREQUENCIES:
+            raise ValueError("Frequency must be daily, weekly, monthly or yearly.")
+        values: dict[str, object] = {
+            "start": start,
+            "end": end,
+            "interval": _rule_int(self.interval, 1, _MAX_INTERVAL),
+            "count": None if self.count is None else _rule_int(self.count, 1, None),
+            "byday": None if self.byday is None else _text(self.byday),
+            "bymonthday": None if self.bymonthday is None else _text(self.bymonthday),
+            "bysetpos": None if self.bysetpos is None else _text(self.bysetpos),
+        }
+        if end is not None and values["count"] is not None:
+            raise ValueError("Give either end or count, not both.")
+        if end is not None and end < start:
+            raise ValueError("End must not be before start.")
+        for name, value in values.items():
+            object.__setattr__(self, name, value)
+
+    def _fields(self) -> dict[str, object]:
+        fields: dict[str, object] = {
+            "start": datetime.date.isoformat(self.start),
+            "frequency": self.frequency,
+            "interval": self.interval,
+        }
+        if self.end is not None:
+            fields["end"] = datetime.date.isoformat(self.end)
+        for name in ("count", "byday", "bymonthday", "bysetpos"):
+            value = getattr(self, name)
+            if value is not None:
+                fields[name] = value
+        return fields
+
+
+@dataclass(frozen=True, kw_only=True, eq=False, repr=False)
+class TransferCompanion:
+    """The other half of a new transfer: its account and currency.
+
+    ``rate`` and ``fixed`` are optional. Validated at construction.
+    """
+
+    account: str
+    currency: str
+    rate: Decimal | int | None = None
+    fixed: bool | None = None
+
+    def __post_init__(self) -> None:
+        values: dict[str, object] = {
+            "account": _name(self.account),
+            "currency": _code(self.currency),
+            "rate": _rate(self.rate),
+            "fixed": _flag(self.fixed),
+        }
+        for name, value in values.items():
+            object.__setattr__(self, name, value)
+
+    def _fields(self) -> dict[str, object]:
+        currency: dict[str, object] = {"code": self.currency}
+        if self.rate is not None:
+            currency["rate"] = self.rate
+        if self.fixed is not None:
+            currency["fixed"] = self.fixed
+        return {"account": self.account, "currency": currency}
+
+
+@dataclass(frozen=True, kw_only=True, eq=False, repr=False)
 class EntryCreate:
-    """Fields of a new plain entry; ``custom`` is sent as ``extra``.
+    """Fields of a new entry; ``custom`` is sent as ``extra``.
 
     Validates at construction and keeps private copies of ``tags`` and
     ``custom``. ``amount`` accepts a Decimal or an int, never a float. Toshl
@@ -195,8 +326,16 @@ class EntryCreate:
     tags: Sequence[str] | None = None
     completed: bool | None = None
     custom: Mapping[str, object] | None = None
+    repeat: RepeatRule | None = None
+    transaction: TransferCompanion | None = None
 
     def __post_init__(self) -> None:
+        if self.repeat is not None and not isinstance(self.repeat, RepeatRule):
+            raise TypeError("repeat must be a RepeatRule.")
+        if self.transaction is not None and not isinstance(
+            self.transaction, TransferCompanion
+        ):
+            raise TypeError("transaction must be a TransferCompanion.")
         values = {
             "amount": _amount(self.amount),
             "currency": _code(self.currency),
@@ -208,6 +347,11 @@ class EntryCreate:
             "completed": _flag(self.completed),
             "custom": _custom(self.custom),
         }
+        if (
+            self.transaction is not None
+            and self.transaction.account == values["account"]
+        ):
+            raise ValueError("A transfer needs two different accounts.")
         for name, value in values.items():
             object.__setattr__(self, name, value)
 
@@ -227,6 +371,10 @@ class EntryCreate:
             fields["completed"] = self.completed
         if self.custom is not None:
             fields["extra"] = dict(self.custom)
+        if self.repeat is not None:
+            fields["repeat"] = self.repeat._fields()
+        if self.transaction is not None:
+            fields["transaction"] = self.transaction._fields()
         return _body(fields)
 
 
@@ -277,8 +425,46 @@ def _images(value: object) -> object:
     return copied
 
 
+def _repeat_fields(repeat: EntryRepeat) -> dict[str, object]:
+    if repeat.start is None or repeat.frequency is None or repeat.interval is None:
+        raise _unsupported("Repeat lacks a required field.") from None
+    if any(key not in _REPEAT_SENT + _REPEAT_DROPPED for key in repeat.extra):
+        raise _unsupported("Repeat has fields this SDK cannot send.") from None
+    known: dict[str, object] = {
+        "id": None if repeat.id is None else _scalar(repeat.id, str),
+        "start": datetime.date.isoformat(_day(repeat.start)),
+        "end": None
+        if repeat.end is None
+        else datetime.date.isoformat(_day(repeat.end)),
+        "frequency": _scalar(repeat.frequency, str),
+        "interval": _scalar(repeat.interval, int),
+        "count": None if repeat.count is None else _scalar(repeat.count, int),
+        "iteration": None
+        if repeat.iteration is None
+        else _scalar(repeat.iteration, int),
+        "type": None if repeat.type is None else _scalar(repeat.type, str),
+        "status": None if repeat.status is None else _scalar(repeat.status, str),
+    }
+    sent = {k: v for k, v in repeat.extra.items() if k in _REPEAT_SENT}
+    return _nested(known, sent)
+
+
+def _transaction_fields(item: EntryTransaction) -> dict[str, object]:
+    if item.account is None or item.currency is None or item.extra:
+        raise _unsupported(
+            "Transfer lacks or has fields this SDK cannot send."
+        ) from None
+    known: dict[str, object] = {
+        "id": None if item.id is None else _scalar(item.id, str),
+        "account": _scalar(item.account, str),
+        "amount": None if item.amount is None else _scalar(item.amount, Decimal),
+        "currency": _currency_fields(item.currency),
+    }
+    return _nested(known, {})
+
+
 class EntryUpdate:
-    """A full update of a plain entry, built only by :meth:`from_entry`.
+    """A full update of an entry, built only by :meth:`from_entry`.
 
     Unchanged fields are copied from the entry that was read, so nothing is
     omitted (and so unset) by accident. Toshl permission ``entries:rw`` is
@@ -328,16 +514,16 @@ class EntryUpdate:
 
         An omitted keyword keeps the read value. ``None`` clears ``desc``,
         ``tags`` or ``completed`` and raises ValueError on a required field. A
-        new ``currency`` drops the read rate and fixed flag. Raises
-        ``UnsupportedEntryError``, sending nothing, for repeats, transfers,
-        deleted entries, entries without ``modified``, entries lacking a
-        required field and entries with unknown fields.
+        new ``currency`` drops the read rate and fixed flag. A repeat and a
+        transfer companion are copied back unchanged. Raises
+        ``UnsupportedEntryError``, sending nothing, for deleted entries,
+        entries without ``modified``, entries lacking a required field
+        (including an incomplete repeat or companion) and entries with
+        unknown fields.
         """
         if not isinstance(entry, Entry):
             raise TypeError("Entry required.")
         _segment(entry.id)
-        if entry.repeat is not None or entry.transaction is not None:
-            raise _unsupported("Repeats and transfers are not supported.") from None
         if entry.deleted:
             raise _unsupported("Deleted entries cannot be updated.") from None
         if not isinstance(entry.modified, str) or not entry.modified.strip():
@@ -392,6 +578,10 @@ class EntryUpdate:
                 },
                 item.extra,
             )
+        if entry.repeat is not None:
+            fields["repeat"] = _repeat_fields(entry.repeat)
+        if entry.transaction is not None:
+            fields["transaction"] = _transaction_fields(entry.transaction)
         for key in _RAW_KEYS:
             raw = entry.extra.get(key)
             if raw is not None:
@@ -437,6 +627,9 @@ class EntryUpdate:
         if read is None:
             raise _unsupported("Entry lacks a required field.") from None
         return _scalar(read, str)
+
+    def _has_repeat(self) -> bool:
+        return "repeat" in self._fields
 
     def _wire(self) -> bytes:
         return _body(self._fields)

@@ -19,6 +19,7 @@ Each issue's acceptance contract lives in docs/contracts/. Read every contract b
 - [Issue #25: category and tag writes](docs/contracts/issue-25.md)
 - [Issue #26: account writes](docs/contracts/issue-26.md)
 - [Issue #27: budget writes](docs/contracts/issue-27.md)
+- [Issue #28: repeating-entry and transfer writes](docs/contracts/issue-28.md)
 
 Only QA/PM edits AGENTS.md, CLAUDE.md and docs/contracts/. Every other role treats them as read-only.
 
