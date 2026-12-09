@@ -4,6 +4,7 @@
 
 build==1.6.1
 coverage==7.18.0
+hypothesis==6.170.35
 mypy==2.4.1
 packaging==26.4
 pytest-socket==0.8.1
