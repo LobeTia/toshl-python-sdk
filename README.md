@@ -139,18 +139,18 @@ Write methods:
 | `accounts` | `create(AccountCreate(...))` | `update(AccountUpdate.from_account(account, ...))` | `delete(id, confirm_linked_effects=True)` |
 | `budgets` | `create(BudgetCreate(...))` | `update(BudgetUpdate.from_budget(budget, ...), scope=...)` | `delete(id, confirm_linked_effects=True)` |
 
-`EntryCreate` also takes `repeat=RepeatRule(...)` for repeating entries and `transaction=TransferCompanion(...)` for transfers; `BudgetCreate` takes `recurrence=BudgetRecurrenceSpec(...)`. `create` returns an `...Created` object with the new `id` and, when the server sent one, the parsed record.
+`EntryCreate` also takes `repeat=EntryRepeatSpec(...)` for repeating entries and `transaction=EntryTransactionSpec(...)` for transfers; `BudgetCreate` takes `recurrence=BudgetRecurrenceSpec(...)`. `create` returns an `...Created` object with the new `id` and, when the server sent one, the parsed record.
 
 ## Write safety rules
 
 Toshl documents no idempotency keys, and a field omitted from a PUT is unset on the server. The SDK is strict about both:
 
-- Updates are full replacements built from a fresh read. `EntryUpdate.from_entry(entry, desc="new")` copies every field you did not change, so nothing is cleared by accident. Update requests cannot be constructed directly. Records the SDK cannot send back safely (tombstones, records without `modified`, unknown fields, system categories, meta tags) are refused locally with `errors.UnsupportedEntryError` or `errors.UnsupportedResourceError`, before any request.
-- Repeating writes need an explicit scope. Updating or deleting a repeating entry needs `scope="one"`, `"tail"` or `"all"`, and every budget update needs `scope`. The SDK never relies on the server default (`all`). Toshl warns that an entry update with a scope discards earlier changes made to the entries in the repeat.
-- Deletes with undocumented side effects need `confirm_linked_effects=True`: categories, tags, accounts and budgets always, entries when they are half of a transfer. Toshl applies those effects server-side, perhaps asynchronously. Deleting an account, for example, moves its entries to the default account.
+- Updates are full replacements built from a fresh read. `EntryUpdate.from_entry(entry, desc="new")` copies every field you did not change, so nothing is cleared by accident. Every `from_*` keyword defaults to `KEEP` (type `Keep`, both exported), so a wrapper can take `desc: str | None | Keep = KEEP` and pass it through. Update requests cannot be constructed directly. Records the SDK cannot send back safely (tombstones, records without `modified`, unknown fields, system categories, meta tags) are refused locally with `errors.UnsupportedResourceError` (for entries its subclass `errors.UnsupportedEntryError`), before any request.
+- Repeating writes need an explicit scope. Updating or deleting a repeating entry needs `scope="one"`, `"tail"` or `"all"` (the exported `Scope` type), and every budget update needs `scope`. The SDK never relies on the server default (`all`). Toshl warns that an entry update with a scope discards earlier changes made to the entries in the repeat.
+- Deletes with undocumented side effects need `confirm_linked_effects=True`: categories, tags, accounts and budgets always (typed `Literal[True]`), entries when they are half of a transfer. Toshl applies those effects server-side, perhaps asynchronously. Deleting an account, for example, moves its entries to the default account.
 - Every POST, PUT and DELETE is sent exactly once: never retried and never slept on, whatever the `RetryPolicy`. The only replay is after a 401 with OAuth refresh, because a 401 means the request was rejected before processing.
-- `errors.WriteOutcomeUnknown` means the request may have reached the server, for example when the connection dropped while reading the response. It is deliberately not a `ConnectionError` or `TimeoutError`. Re-read the record before you act; never resend blindly. A `ServerError` (5xx) on a write is not proof that nothing was applied either. `errors.ConnectionError` and `errors.TimeoutError` on a write mean the request was never sent.
-- `errors.WriteResponseError` means the write was applied but the response was unusable.
+- `errors.WriteOutcomeUnknown` means the request may have reached the server, for example when the connection dropped while reading the response. It is deliberately not an `errors.TransportError`. Re-read the record before you act; never resend blindly. A `ServerError` (5xx) on a write is not proof that nothing was applied either. An `errors.TransportError` (`ConnectionError` or `TimeoutError`) on a write means the request was never sent.
+- `errors.WriteResponseError` means the write was applied but the response was unusable. Both write errors carry the record ID in `resource_id` (None for a create).
 - On `errors.ConflictError` (409), re-read the record and rebuild the update.
 - Account and budget updates send back fields as read that Toshl may treat as read-only or reject on update: for accounts `limit`, `order`, `count`, `goal`, `connection`, `settle` and `billing`; for budgets `order` and `recurrence`, also with `scope="one"`. This has not been checked against the live API. If an update fails with a validation error on one of these fields, re-read the record and open an issue rather than retrying.
 
@@ -165,15 +165,16 @@ Toshl documents no idempotency keys, and a field omitted from a PUT is unset on 
 Every SDK exception subclasses `toshl_sdk.errors.ToshlError`.
 
 - `HTTPError` carries `status_code`, `error_id`, `description`, `fields` and `retry_after`. Subclasses: `AuthenticationError` (401), `PermissionDeniedError` (403), `NotFoundError` (404), `ValidationError` (400), `ConflictError` (409), `RateLimitError` (429), `ServerError` (5xx).
-- `ConnectionError` and `TimeoutError` wrap HTTPX failures in `transport_error`.
+- `TransportError` and its subclasses `ConnectionError` and `TimeoutError` wrap HTTPX failures in `transport_error`.
 - `ResponseDecodeError` covers unexpected response shapes, with `PaginationError`, `CheckpointError` and `WriteResponseError` as subclasses.
-- `WriteOutcomeUnknown`, `UnsupportedEntryError`, `UnsupportedResourceError`, `TokenRefreshError` and `InvalidGrantError` are described above.
+- `WriteOutcomeUnknown`, `UnsupportedResourceError` (and its subclass `UnsupportedEntryError`), `TokenRefreshError` and `InvalidGrantError` are described above.
+- `toshl_sdk.errors.__all__` lists every public error class.
 
 Exception messages and the reprs of clients, models and errors never show tokens, amounts, names, IDs or response bodies, and the SDK emits no logs. Read the attributes when you need the data.
 
 ## Retries, timeouts and rate limits
 
-- Reads (GET) are retried at most twice after a connection or timeout failure, or a 429, 500, 502, 503 or 504 response. Backoff is exponential with jitter, honours `Retry-After`, and stops when the 30-second wait budget would be exceeded. Configure it with `RetryPolicy(max_retries=..., initial_backoff=..., max_backoff=..., wait_budget=...)`; `RetryPolicy(max_retries=0)` disables retries.
+- Reads (GET) are retried at most twice after a connection or timeout failure, or a 429, 500, 502, 503 or 504 response. Backoff is exponential with jitter, honours `Retry-After` (delta-seconds, IMF-fixdate or asctime dates; the obsolete RFC 850 form is ignored), and stops when the 30-second wait budget would be exceeded. Configure it with `RetryPolicy(max_retries=..., initial_backoff=..., max_backoff=..., wait_budget=...)`; `RetryPolicy(max_retries=0)` disables retries.
 - Default timeouts are 5 seconds to connect and 30 seconds to read or write. Pass `timeout=` to change them.
 - Redirects are never followed. API credentials only go to `api.toshl.com`; OAuth refreshes go to `toshl.com/oauth2/token`.
 - `client.rate_limit` holds the `X-RateLimit-Limit` and `X-RateLimit-Remaining` values of the latest response.
@@ -186,7 +187,7 @@ Exception messages and the reprs of clients, models and errors never show tokens
 - One async client may serve many tasks on one event loop, and calls run concurrently. Do not share it across event loops or threads.
 - An iterator or sync run should be consumed by one task at a time.
 - Cancellation (`asyncio.CancelledError`, `asyncio.timeout`) always propagates. A write cancelled after it may have been sent has an unknown outcome and is never replayed: re-read before acting.
-- Request models, `Page`, `SyncCheckpoint`, `RetryPolicy` and the OAuth classes are frozen and safe to share. Treat response models as read-only when you share them.
+- Request models, `Page`, `SyncCheckpoint`, `RetryPolicy` and the OAuth classes are frozen and safe to share. Response models are mutable dataclasses: share one only if nobody changes it.
 - Do not call the sync client from async code; it blocks the loop.
 - After `close()` or `aclose()`, every call raises `RuntimeError` without a request.
 
