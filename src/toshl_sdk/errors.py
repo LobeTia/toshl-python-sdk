@@ -195,3 +195,44 @@ class ServerError(HTTPError):
     On a write (create, update or delete) a 5xx is not proof that
     nothing was applied: re-read before deciding whether to repeat it.
     """
+
+
+class TokenRefreshError(ToshlError):
+    """An OAuth access token could not be refreshed.
+
+    ``status_code`` is the token endpoint's HTTP status (None when no response
+    arrived), ``error_code`` its OAuth ``error`` value when it sent one, and
+    ``transport_error`` the underlying HTTPX or OS exception for failures with
+    no response. Its ``request`` carries the client credentials, so never log
+    it wholesale. The message is fixed text and never contains response data;
+    the exception is not chained.
+    """
+
+    def __init__(
+        self,
+        message: str = "Toshl OAuth token refresh failed.",
+        *,
+        status_code: int | None = None,
+        error_code: str | None = None,
+        transport_error: Exception | None = None,
+    ) -> None:
+        self.status_code = status_code
+        self.error_code = error_code
+        self.transport_error = transport_error
+        super().__init__(message)
+
+
+class InvalidGrantError(TokenRefreshError):
+    """The refresh token is invalid, expired or revoked: re-authorize.
+
+    The client does not try to refresh again after this error.
+    """
+
+    def __init__(
+        self, *, status_code: int | None = None, error_code: str | None = None
+    ) -> None:
+        super().__init__(
+            "Toshl refresh token is no longer valid; re-authorize.",
+            status_code=status_code,
+            error_code=error_code,
+        )

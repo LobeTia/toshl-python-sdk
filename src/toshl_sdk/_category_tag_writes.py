@@ -16,9 +16,9 @@ from ._entry_writes import (
     _tree,
     _usable_id,
 )
+from ._json import _decode
 from ._models import Account, Category, Tag
 from ._resources import _segment
-from ._transport import _decode
 
 
 def _name(value: object) -> str:

@@ -16,9 +16,9 @@ from urllib.parse import unquote
 
 from . import errors
 from ._entry_models import Entry, EntryRepeat, EntryTransaction, _parse_entry
+from ._json import _decode
 from ._models import Currency
 from ._resources import _segment, _sequence
-from ._transport import _decode
 
 _LIMIT = Decimal(10**15)
 _CURRENCY = re.compile(r"[A-Z0-9_]{2,10}")

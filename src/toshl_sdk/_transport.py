@@ -1,29 +1,16 @@
 """HTTP transport with bounded read retries and strict JSON decoding."""
 
-import json
-from collections.abc import Callable
-from decimal import Decimal
-from typing import Literal, NamedTuple, NoReturn
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
+from typing import Literal, NamedTuple
 
 import httpx
 
 from . import errors
+from ._json import _decode
+from ._oauth import TOKEN_URL, OAuthCredentials, _OAuthSession
 from ._rate_limit import RateLimit, _parse_rate_limit
 from ._retry import RetryPolicy, _backoff, _is_retryable_status, _parse_retry_after
-
-
-def _reject_constant(value: str) -> NoReturn:
-    raise ValueError("Invalid JSON numeric constant.")
-
-
-def _decode(content: bytes) -> object:
-    try:
-        result: object = json.loads(
-            content, parse_float=Decimal, parse_constant=_reject_constant
-        )
-        return result
-    except (ValueError, UnicodeError, RecursionError):
-        raise errors.ResponseDecodeError("Invalid JSON response.") from None
 
 
 def _http_error(
@@ -89,10 +76,47 @@ class _Reply(NamedTuple):
     query: str
 
 
+class _Bearer(httpx.Auth):
+    """Sets the bearer header of a request."""
+
+    def __init__(self, access_token: str) -> None:
+        self._header = "Bearer " + access_token
+
+    def auth_flow(
+        self, request: httpx.Request
+    ) -> Generator[httpx.Request, httpx.Response, None]:
+        request.headers["Authorization"] = self._header
+        yield request
+
+    def __repr__(self) -> str:
+        return "_Bearer(<redacted>)"
+
+
+class _Call:
+    """State shared by the attempts of one SDK request."""
+
+    __slots__ = ("reauthorized", "refresh_failed")
+
+    def __init__(self) -> None:
+        # Set once the request used its single refresh or replay.
+        self.reauthorized = False
+        # Set when a refresh or its callback raised: read retries never apply.
+        self.refresh_failed = False
+
+    @contextmanager
+    def refreshing(self) -> Iterator[None]:
+        try:
+            yield
+        except BaseException:
+            self.refresh_failed = True
+            raise
+
+
 class _Transport:
     def __init__(
         self,
-        token: str,
+        token: str | None,
+        oauth: OAuthCredentials | None,
         http_client: httpx.Client | None,
         transport: httpx.BaseTransport | None,
         timeout: httpx.Timeout | float | None,
@@ -100,7 +124,12 @@ class _Transport:
     ) -> None:
         self._retry = retry
         self.rate_limit: RateLimit | None = None
-        self._auth = httpx.BasicAuth(token, "")
+        self._basic = httpx.BasicAuth(token, "") if token is not None else None
+        self._oauth = (
+            _OAuthSession(oauth, retry.clock, self._post_token)
+            if oauth is not None
+            else None
+        )
         self._timeout = (
             httpx.Timeout(connect=5, pool=5, read=30, write=30)
             if timeout is None
@@ -129,13 +158,18 @@ class _Transport:
 
     def fetch(self, path: str, params: dict[str, str] | None = None) -> _Reply:
         policy = self._retry
+        call = _Call()
         waited = 0.0
         retry_number = 0
         while True:
             try:
-                return self._get_once(path, params)
+                return self._get_once(path, params, call)
             except errors.ToshlError as error:
-                if retry_number >= policy.max_retries or not _is_retryable(error):
+                if (
+                    call.refresh_failed
+                    or retry_number >= policy.max_retries
+                    or not _is_retryable(error)
+                ):
                     raise
                 retry_number += 1
                 retry_after = (
@@ -151,9 +185,12 @@ class _Transport:
                 policy.sleep(delay)
                 waited += delay
 
-    def _get_once(self, path: str, params: dict[str, str] | None) -> _Reply:
-        request = self._request("GET", path, params, None)
-        response = self._send(request, None)
+    def _get_once(
+        self, path: str, params: dict[str, str] | None, call: _Call
+    ) -> _Reply:
+        response, request = self._exchange(
+            lambda: self._request("GET", path, params, None), None, call
+        )
         try:
             self.rate_limit = _parse_rate_limit(response.headers)
             if not 200 <= response.status_code < 300:
@@ -184,8 +221,11 @@ class _Transport:
         prove the request was not sent raise the read-path transport errors;
         any other transport failure raises ``WriteOutcomeUnknown``.
         """
-        request = self._request(method, path, params or None, content)
-        response = self._send(request, (method, entry_id, resource_id))
+        response, _ = self._exchange(
+            lambda: self._request(method, path, params or None, content),
+            (method, entry_id, resource_id),
+            _Call(),
+        )
         try:
             self.rate_limit = _parse_rate_limit(response.headers)
             if not 200 <= response.status_code < 300:
@@ -215,14 +255,87 @@ class _Transport:
             extensions={"timeout": self._timeout.as_dict()},
         )
 
+    def _exchange(
+        self,
+        build: Callable[[], httpx.Request],
+        write: tuple[_WriteMethod, str | None, str | None] | None,
+        call: _Call,
+    ) -> tuple[httpx.Response, httpx.Request]:
+        """Send one attempt with credentials; replay once after a 401.
+
+        Returns the final response, unclosed, with the request that produced
+        it. A 401 without a two-factor challenge is answered by one refresh
+        (or the token another thread already adopted) and one replay per SDK
+        request; ``call`` records that it was used. Nothing else replays, so
+        ambiguous write outcomes never reach the refresh path.
+        """
+        request = build()
+        session = self._oauth
+        if session is None:
+            assert self._basic is not None
+            return self._send(request, write, self._basic), request
+        with call.refreshing():
+            grant, refreshed = session.authorize(not call.reauthorized)
+        if refreshed:
+            call.reauthorized = True
+        response = self._send(request, write, _Bearer(grant.access_token))
+        if (
+            response.status_code != 401
+            or call.reauthorized
+            or not session.can_refresh
+            or "X-Toshl-OTP" in response.headers
+        ):
+            return response, request
+        self.rate_limit = _parse_rate_limit(response.headers)
+        response.close()
+        call.reauthorized = True
+        with call.refreshing():
+            grant = session.reauthorize(grant)
+        request = build()
+        return self._send(request, write, _Bearer(grant.access_token)), request
+
+    def _post_token(
+        self, form: dict[str, str], client_id: str, client_secret: str
+    ) -> tuple[int, bytes]:
+        """One token POST: never retried, slept on or redirected."""
+        self.check_open()
+        request = httpx.Request(
+            "POST",
+            TOKEN_URL,
+            data=form,
+            headers={"Accept": "application/json"},
+            extensions={"timeout": self._timeout.as_dict()},
+        )
+        try:
+            response = self._client.send(
+                request,
+                auth=httpx.BasicAuth(client_id, client_secret),
+                follow_redirects=False,
+            )
+        except (httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
+            raise errors.TimeoutError(
+                "Toshl request timed out.", transport_error=exc
+            ) from None
+        except httpx.ConnectError as exc:
+            raise errors.ConnectionError(
+                "Toshl request failed.", transport_error=exc
+            ) from None
+        except (httpx.HTTPError, httpx.StreamError, OSError) as exc:
+            raise errors.TokenRefreshError(transport_error=exc) from None
+        try:
+            return response.status_code, response.content
+        finally:
+            response.close()
+
     def _send(
         self,
         request: httpx.Request,
         write: tuple[_WriteMethod, str | None, str | None] | None,
+        auth: httpx.Auth,
     ) -> httpx.Response:
         """Send once without redirects; ``write`` marks a non-idempotent call."""
         try:
-            return self._client.send(request, auth=self._auth, follow_redirects=False)
+            return self._client.send(request, auth=auth, follow_redirects=False)
         except httpx.TimeoutException as exc:
             if write is not None and not isinstance(
                 exc, (httpx.ConnectTimeout, httpx.PoolTimeout)
