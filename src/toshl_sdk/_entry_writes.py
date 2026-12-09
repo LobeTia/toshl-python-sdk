@@ -141,7 +141,7 @@ def _flag(value: object) -> bool | None:
 
 
 @dataclass(frozen=True, kw_only=True, eq=False, repr=False)
-class RepeatRule:
+class EntryRepeatSpec:
     """Repeat rule of a new entry; validated at construction.
 
     ``count`` can be given instead of ``end``, never both. ``byday``,
@@ -197,7 +197,7 @@ class RepeatRule:
 
 
 @dataclass(frozen=True, kw_only=True, eq=False, repr=False)
-class TransferCompanion:
+class EntryTransactionSpec:
     """The other half of a new transfer: its account and currency.
 
     ``rate`` and ``fixed`` are optional. Validated at construction.
@@ -245,16 +245,16 @@ class EntryCreate:
     tags: Sequence[str] | None = None
     completed: bool | None = None
     custom: Mapping[str, object] | None = None
-    repeat: RepeatRule | None = None
-    transaction: TransferCompanion | None = None
+    repeat: EntryRepeatSpec | None = None
+    transaction: EntryTransactionSpec | None = None
 
     def __post_init__(self) -> None:
-        if self.repeat is not None and not isinstance(self.repeat, RepeatRule):
-            raise TypeError("repeat must be a RepeatRule.")
+        if self.repeat is not None and not isinstance(self.repeat, EntryRepeatSpec):
+            raise TypeError("repeat must be a EntryRepeatSpec.")
         if self.transaction is not None and not isinstance(
-            self.transaction, TransferCompanion
+            self.transaction, EntryTransactionSpec
         ):
-            raise TypeError("transaction must be a TransferCompanion.")
+            raise TypeError("transaction must be a EntryTransactionSpec.")
         values = {
             "amount": _amount(self.amount),
             "currency": _code(self.currency),

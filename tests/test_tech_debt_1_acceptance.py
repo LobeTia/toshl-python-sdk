@@ -61,3 +61,11 @@ def test_api5_scope_and_strict_confirmation_types():
         assert hints["confirm_linked_effects"] == typing.Literal[True], name
     entry_delete = typing.get_type_hints(types["entries"].delete)
     assert entry_delete["confirm_linked_effects"] is bool
+
+
+def test_api7_entry_spec_names_have_no_aliases():
+    for old in ("RepeatRule", "TransferCompanion"):
+        assert not hasattr(sdk, old), old
+        assert old not in sdk.__all__
+    for new in ("EntryRepeatSpec", "EntryTransactionSpec"):
+        assert new in sdk.__all__

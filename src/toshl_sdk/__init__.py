@@ -37,9 +37,9 @@ from ._entry_models import (
 from ._entry_writes import (
     EntryCreate,
     EntryCreated,
+    EntryRepeatSpec,
+    EntryTransactionSpec,
     EntryUpdate,
-    RepeatRule,
-    TransferCompanion,
 )
 from ._models import Account, Category, Currency, Tag
 from ._oauth import OAuthCredentials, OAuthToken
@@ -74,15 +74,16 @@ __all__ = [
     "EntryCreated",
     "EntryImport",
     "EntryRepeat",
+    "EntryRepeatSpec",
     "EntrySplit",
     "EntryTransaction",
+    "EntryTransactionSpec",
     "EntryUpdate",
     "OAuthCredentials",
     "OAuthToken",
     "Page",
     "Profile",
     "RateLimit",
-    "RepeatRule",
     "RetryPolicy",
     "Scope",
     "Summary",
@@ -95,6 +96,5 @@ __all__ = [
     "TagCreated",
     "TagUpdate",
     "ToshlClient",
-    "TransferCompanion",
     "errors",
 ]
