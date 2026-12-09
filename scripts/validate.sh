@@ -59,7 +59,10 @@ venv="$work/venv/bin"
 run "$venv/python" -m pip install -q --disable-pip-version-check -r "$repo/.github/ci-requirements.txt"
 
 step "build"
-run "$venv/python" -m build -q --outdir "$work/dist" "$repo"
+# The constraint pins the build backend inside build's isolated environment,
+# as in docs/release-policy.md.
+run env PIP_CONSTRAINT="$repo/.github/build-constraints.txt" \
+  "$venv/python" -m build -q --outdir "$work/dist" "$repo"
 run "$venv/python" -m twine check "$work"/dist/*
 run bash -c 'tar -tzf "$1" | grep -q "/src/toshl_sdk/py.typed$"' _ "$work"/dist/*.tar.gz
 run "$venv/python" -m pip install -q --disable-pip-version-check "$work"/dist/*.whl
