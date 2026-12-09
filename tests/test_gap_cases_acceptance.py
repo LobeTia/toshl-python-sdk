@@ -50,3 +50,39 @@ def test_next_link_with_a_c1_control_byte_is_never_requested(method):
                 list(getattr(client.tags, method)())
             assert caught.value.reason in ("malformed", "unsafe")
     assert len(wire.requests) == 1
+
+
+# TEST-3: default and filter queries on the non-list read methods.
+
+DEFAULTS = [("accounts", 200), ("categories", 200), ("tags", 50)]
+FILTERS = {
+    "accounts": ({"status": "archived"}, {"status": "archived"}),
+    "categories": (
+        {"type": "income", "search": "x"},
+        {"type": "income", "search": "x"},
+    ),
+    "tags": ({"categories": ["c1", "c2"]}, {"categories": "c1,c2"}),
+}
+
+
+def first_query(resource, method, **kwargs):
+    wire = Wire([reply(b"[]")])
+    with make(wire) as client:
+        result = getattr(getattr(client, resource), method)(**kwargs)
+        if method in ("iter_pages", "iter_all"):
+            list(result)
+    return query(wire.requests[0])
+
+
+@pytest.mark.parametrize("method", ["list_page", "iter_pages", "iter_all"])
+@pytest.mark.parametrize("resource,per_page", DEFAULTS)
+def test_non_list_reads_send_the_default_query(resource, per_page, method):
+    assert first_query(resource, method) == {"page": "0", "per_page": str(per_page)}
+
+
+@pytest.mark.parametrize("method", ["list_page", "iter_pages", "iter_all"])
+@pytest.mark.parametrize("resource", list(FILTERS))
+def test_non_list_reads_send_their_filters(resource, method):
+    kwargs, expected = FILTERS[resource]
+    sent = first_query(resource, method, **kwargs)
+    assert {key: sent[key] for key in expected} == expected
