@@ -27,6 +27,7 @@ import toshl_sdk as sdk
 from toshl_sdk import errors
 
 from _support import (
+    DEFAULT_TIMEOUT,
     assert_not_chained,
     assert_quiet,
     assert_unchained,
@@ -52,7 +53,6 @@ CLIENT_BASIC = (
 PERSONAL_BASIC = "Basic " + base64.b64encode((PERSONAL + ":").encode()).decode()
 ACCEPT = "application/vnd.toshl+json; version=1, application/json"
 TOKEN_URL = "https://toshl.com/oauth2/token"
-DEFAULT_TIMEOUT = {"connect": 5, "pool": 5, "read": 30, "write": 30}
 NOW = 1_700_000_000.0
 EXPIRED = NOW - 1
 PROFILE = b'{"id":"person-1"}'

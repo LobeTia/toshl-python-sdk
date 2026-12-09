@@ -12,15 +12,10 @@ from urllib.parse import unquote
 
 import httpx
 import pytest
-
-import toshl_sdk as sdk
-from toshl_sdk import errors
-
 from _support import (
-    safe_id,
+    DEFAULT_TIMEOUT,
     LocalDate,
     LocalDateTime,
-    Stream,
     drain,
     flat,
     ids,
@@ -29,10 +24,20 @@ from _support import (
     one_per_key,
     query,
     rel,
+    safe_id,
     sdk_logs,
     shape,
     texts,
 )
+from _support import (
+    Wire as SupportWire,
+)
+from _support import (
+    make as support_make,
+)
+
+import toshl_sdk as sdk
+from toshl_sdk import errors
 
 LISTS = ["list", "list_page", "iter_pages", "iter_all"]
 ITERATORS = ["iter_pages", "iter_all"]
@@ -41,7 +46,6 @@ TOKEN = "synthetic-private-token-issue5"
 SECRET = "synthetic-private-marker-issue5"
 AUTH = "Basic " + base64.b64encode((TOKEN + ":").encode()).decode()
 ACCEPT = "application/vnd.toshl+json; version=1, application/json"
-DEFAULT_TIMEOUT = {"connect": 5, "pool": 5, "read": 30, "write": 30}
 FROM = datetime.date(2026, 1, 1)
 TO = datetime.date(2026, 1, 31)
 DATES = {"from_date": FROM, "to_date": TO}
@@ -125,33 +129,11 @@ REPEAT_EXTRA_ONLY = {
 }
 
 
-class Wire(httpx.MockTransport):
-    """Answers scripted steps in order and records every request it receives."""
-
-    def __init__(self, steps):
-        self.steps = list(steps)
-        self.requests = []
-        self.streams = []
-        self.closed = False
-        super().__init__(self.handle)
-
-    def handle(self, request):
-        self.requests.append(request)
-        assert len(self.requests) <= len(self.steps), "unexpected request"
-        step = self.steps[len(self.requests) - 1]
-        if isinstance(step, type) and issubclass(step, Exception):
-            raise step(SECRET, request=request)
-        status, content, headers = step
-        stream = Stream(content)
-        self.streams.append(stream)
-        return httpx.Response(status, stream=stream, headers=headers)
-
-    def close(self):
-        self.closed = True
-        super().close()
+class Wire(SupportWire):
+    secret = SECRET
 
 
-def reply(content=b"[]", status=200, headers=()):
+def page_reply(content=b"[]", status=200, headers=()):
     return status, content, list(headers)
 
 
@@ -172,8 +154,7 @@ NO_SLEEP = sdk.RetryPolicy(sleep=no_sleep)
 
 
 def make(wire, **kwargs):
-    kwargs.setdefault("retry", NO_SLEEP)
-    return sdk.ToshlClient(token=TOKEN, transport=wire, **kwargs)
+    return support_make(wire, TOKEN, recording=False, **kwargs)
 
 
 def call(client, method, **kwargs):
@@ -385,7 +366,7 @@ def test_missing_dates_and_unknown_keywords_rejected(method, kwargs):
 
 @pytest.mark.parametrize("method", LISTS)
 def test_defaults_wire_and_types(method):
-    wire = Wire([reply(ids("a"), headers=[rel("/entries?page=1")])])
+    wire = Wire([page_reply(ids("a"), headers=[rel("/entries?page=1")])])
     with make(wire) as client:
         result = call(client, method)
         if method == "list":
@@ -451,7 +432,7 @@ FULL_QUERY = {
 
 @pytest.mark.parametrize("method", LISTS)
 def test_full_query_encoding(method):
-    wire = Wire([reply()])
+    wire = Wire([page_reply()])
     with make(wire) as client:
         assert read(client, method, **FULL) == []
     assert len(wire.requests) == 1
@@ -477,7 +458,7 @@ def test_full_query_encoding(method):
     ids=lambda value: ",".join(f"{k}={v!r}" for k, v in value.items()),
 )
 def test_single_filters(method, kwargs, expected):
-    wire = Wire([reply()])
+    wire = Wire([page_reply()])
     with make(wire) as client:
         read(client, method, **kwargs)
     assert query(wire.requests[0]) == {**DEFAULT_QUERY, **expected}
@@ -485,7 +466,7 @@ def test_single_filters(method, kwargs, expected):
 
 @pytest.mark.parametrize("method", LISTS)
 def test_none_values_are_omitted(method):
-    wire = Wire([reply()])
+    wire = Wire([page_reply()])
     with make(wire) as client:
         read(client, method, **OPTIONAL)
     assert query(wire.requests[0]) == DEFAULT_QUERY
@@ -513,7 +494,7 @@ def test_none_values_are_omitted(method):
     ],
 )
 def test_date_bounds_wire(method, start, end, wire_from, wire_to):
-    wire = Wire([reply()])
+    wire = Wire([page_reply()])
     with make(wire) as client:
         read(client, method, from_date=start, to_date=end)
     params = query(wire.requests[0])
@@ -756,7 +737,7 @@ def test_single_page_reads_never_follow_links(method):
         ("X-RateLimit-Remaining", "99"),
         ("Toshl-Modified", "2026-01-01 00:00:00.000"),
     ]
-    wire = Wire([reply(ids("b", "a", "b"), headers=headers)])
+    wire = Wire([page_reply(ids("b", "a", "b"), headers=headers)])
     with make(wire) as client:
         result = call(client, method)
         items = result if method == "list" else result.items
@@ -771,7 +752,7 @@ def test_single_page_reads_never_follow_links(method):
 
 @pytest.mark.parametrize("method", ITERATORS)
 def test_every_followed_page_keeps_the_full_query(method):
-    reference = Wire([reply()])
+    reference = Wire([page_reply()])
     with make(reference) as client:
         client.entries.list(**DATES, **FULL)
     effective = reference.requests[0].url.params.multi_items()
@@ -780,10 +761,12 @@ def test_every_followed_page_keeps_the_full_query(method):
     overrides = "&".join(f"{key}=1999-01-01" for key in keys if key != "page")
     wire = Wire(
         [
-            reply(ids("a", "b"), headers=[rel(f"/entries?{overrides}&page=4&c=1")]),
-            reply(ids(), headers=[rel("?page=5")]),
-            reply(ids("c"), headers=[rel("https://api.toshl.com/entries?page=6")]),
-            reply(ids("c", "d"), headers=[rel("entries?page=7&z=2", "first")]),
+            page_reply(
+                ids("a", "b"), headers=[rel(f"/entries?{overrides}&page=4&c=1")]
+            ),
+            page_reply(ids(), headers=[rel("?page=5")]),
+            page_reply(ids("c"), headers=[rel("https://api.toshl.com/entries?page=6")]),
+            page_reply(ids("c", "d"), headers=[rel("entries?page=7&z=2", "first")]),
         ]
     )
     with make(wire) as client:
@@ -812,7 +795,7 @@ def test_every_followed_page_keeps_the_full_query(method):
 
 @pytest.mark.parametrize("method", ITERATORS)
 def test_default_query_survives_pagination(method):
-    wire = Wire([reply(ids("a"), headers=[rel("?page=1")]), reply(ids("b"))])
+    wire = Wire([page_reply(ids("a"), headers=[rel("?page=1")]), page_reply(ids("b"))])
     with make(wire) as client:
         assert flat(method, list(call(client, method))) == ["a", "b"]
     assert [query(r) for r in wire.requests] == [
@@ -822,7 +805,9 @@ def test_default_query_survives_pagination(method):
 
 
 def test_iter_all_is_lazy_and_stops_early():
-    wire = Wire([reply(ids("a", "b"), headers=[rel("?page=1")]), reply(ids("c"))])
+    wire = Wire(
+        [page_reply(ids("a", "b"), headers=[rel("?page=1")]), page_reply(ids("c"))]
+    )
     with make(wire) as client:
         iterator = client.entries.iter_all(**DATES)
         assert wire.requests == []
@@ -842,7 +827,7 @@ def test_iter_all_is_lazy_and_stops_early():
 @pytest.mark.parametrize("method", ITERATORS)
 @pytest.mark.parametrize("stop", ["break", "close"])
 def test_early_termination_sends_nothing_more(method, stop):
-    wire = Wire([reply(ids("a", "b"), headers=[rel("?page=1")])])
+    wire = Wire([page_reply(ids("a", "b"), headers=[rel("?page=1")])])
     with make(wire) as client:
         iterator = call(client, method)
         if stop == "break":
@@ -866,10 +851,12 @@ def test_each_page_retries_independently_with_same_query(method):
     )
     wire = Wire(
         [
-            reply(b"{}", 503, [("Retry-After", "1")]),
-            reply(ids("a"), headers=[rel("?page=1"), ("X-RateLimit-Remaining", "9")]),
-            reply(b"{}", 429, [("Retry-After", "1")]),
-            reply(ids("b"), headers=[("X-RateLimit-Remaining", "7")]),
+            page_reply(b"{}", 503, [("Retry-After", "1")]),
+            page_reply(
+                ids("a"), headers=[rel("?page=1"), ("X-RateLimit-Remaining", "9")]
+            ),
+            page_reply(b"{}", 429, [("Retry-After", "1")]),
+            page_reply(ids("b"), headers=[("X-RateLimit-Remaining", "7")]),
         ]
     )
     with make(wire, retry=policy) as client:
@@ -887,7 +874,7 @@ def test_each_page_retries_independently_with_same_query(method):
 @pytest.mark.parametrize("method", ITERATORS)
 def test_mid_iteration_failures_propagate_without_decode_retry(method):
     bad = json.dumps([{"id": "ok"}, {"id": "bad", "date": "20260101"}]).encode()
-    wire = Wire([reply(ids("a"), headers=[rel("?page=1")]), reply(bad)])
+    wire = Wire([page_reply(ids("a"), headers=[rel("?page=1")]), page_reply(bad)])
     with make(wire) as client:
         yielded, exc = drain(call(client, method))
     assert type(exc) is errors.ResponseDecodeError
@@ -897,7 +884,9 @@ def test_mid_iteration_failures_propagate_without_decode_retry(method):
 
 @pytest.mark.parametrize("method", ITERATORS)
 def test_mid_iteration_http_error_propagates(method):
-    wire = Wire([reply(ids("a"), headers=[rel("?page=1")]), reply(b"{}", 404)])
+    wire = Wire(
+        [page_reply(ids("a"), headers=[rel("?page=1")]), page_reply(b"{}", 404)]
+    )
     with make(wire) as client:
         yielded, exc = drain(call(client, method))
     assert type(exc) is errors.NotFoundError
@@ -919,8 +908,8 @@ def test_percent_encoded_link_keys_are_effective_keys(method, keys):
     link_query = "&".join(f"{key}=evil" for key in keys)
     wire = Wire(
         [
-            reply(ids("a"), headers=[rel(f"/entries?page=1&{link_query}&new=1")]),
-            reply(ids("b")),
+            page_reply(ids("a"), headers=[rel(f"/entries?page=1&{link_query}&new=1")]),
+            page_reply(ids("b")),
         ]
     )
     with make(wire) as client:
@@ -935,9 +924,9 @@ def test_percent_encoded_link_keys_are_effective_keys(method, keys):
 def test_repeat_detection_uses_every_requested_page(method):
     wire = Wire(
         [
-            reply(ids("p0"), headers=[rel("?page=1")]),
-            reply(ids("p1"), headers=[rel("?page=2")]),
-            reply(ids("p2"), headers=[rel("?page=1")]),
+            page_reply(ids("p0"), headers=[rel("?page=1")]),
+            page_reply(ids("p1"), headers=[rel("?page=2")]),
+            page_reply(ids("p2"), headers=[rel("?page=1")]),
         ]
     )
     with make(wire) as client:
@@ -1052,8 +1041,8 @@ INVALID_NEXT = [case for case in INVALID_NEXT if case[0] in ENTRY_NEXT_KEPT]
 @pytest.mark.parametrize("depth", [0, 1])
 def test_hostile_next_is_never_requested(name, links, reasons, method, depth):
     # The first page links to page 5, so pages 1 and 2 stay unvisited.
-    steps = [reply(ids("a"), headers=[rel("/entries?page=5")])] if depth else []
-    steps.append(reply(ids("b"), headers=links))
+    steps = [page_reply(ids("a"), headers=[rel("/entries?page=5")])] if depth else []
+    steps.append(page_reply(ids("b"), headers=links))
     wire = Wire(steps)
     with make(wire) as client:
         yielded, exc = drain(call(client, method))
@@ -1077,7 +1066,7 @@ SINGLE_NEXT_INVALID = [
     "name,links", SINGLE_NEXT_INVALID, ids=[n for n, _ in SINGLE_NEXT_INVALID]
 )
 def test_hostile_next_is_none_in_list_page(name, links):
-    wire = Wire([reply(ids("a"), headers=links)])
+    wire = Wire([page_reply(ids("a"), headers=links)])
     with make(wire) as client:
         page = client.entries.list_page(**DATES)
     assert page.next_page is None
@@ -1089,9 +1078,9 @@ def test_hostile_next_is_none_in_list_page(name, links):
 def test_max_pages_equal_to_page_count_succeeds(method):
     wire = Wire(
         [
-            reply(ids("a"), headers=[rel("?page=1")]),
-            reply(ids("b"), headers=[rel("?page=2")]),
-            reply(ids("c"), headers=[rel("?page=0", "first")]),
+            page_reply(ids("a"), headers=[rel("?page=1")]),
+            page_reply(ids("b"), headers=[rel("?page=2")]),
+            page_reply(ids("c"), headers=[rel("?page=0", "first")]),
         ]
     )
     with make(wire) as client:
@@ -1104,9 +1093,9 @@ def test_max_pages_equal_to_page_count_succeeds(method):
 def test_max_pages_below_page_count_raises_limit(method):
     wire = Wire(
         [
-            reply(ids("a"), headers=[rel("?page=1")]),
-            reply(ids("b"), headers=[rel("?page=2")]),
-            reply(ids("c")),
+            page_reply(ids("a"), headers=[rel("?page=1")]),
+            page_reply(ids("b"), headers=[rel("?page=2")]),
+            page_reply(ids("c")),
         ]
     )
     with make(wire) as client:
@@ -1120,7 +1109,7 @@ def test_max_pages_below_page_count_raises_limit(method):
 def test_iter_pages_metadata_is_per_page():
     wire = Wire(
         [
-            reply(
+            page_reply(
                 ids("a"),
                 headers=[
                     rel("?page=1"),
@@ -1130,7 +1119,7 @@ def test_iter_pages_metadata_is_per_page():
                     ("Toshl-Modified", "one"),
                 ],
             ),
-            reply(
+            page_reply(
                 ids("b"),
                 headers=[
                     rel("?page=2"),
@@ -1139,7 +1128,7 @@ def test_iter_pages_metadata_is_per_page():
                     ("X-RateLimit-Remaining", "8"),
                 ],
             ),
-            reply(
+            page_reply(
                 ids("c"),
                 headers=[
                     rel("?page=1", "previous"),
@@ -1184,7 +1173,7 @@ def test_iter_pages_metadata_is_per_page():
     ],
 )
 def test_malformed_link_header_does_not_raise_in_single_page_reads(method, link):
-    wire = Wire([reply(ids("a"), headers=[("Link", link)])])
+    wire = Wire([page_reply(ids("a"), headers=[("Link", link)])])
     with make(wire) as client:
         result = call(client, method)
     items = result if method == "list" else result.items
@@ -1201,7 +1190,7 @@ def test_malformed_link_header_does_not_raise_in_single_page_reads(method, link)
 
 @pytest.mark.parametrize("injected", [False, True])
 def test_close_mid_iter_pages_blocks_next_fetch(injected):
-    wire = Wire([reply(ids("a", "b"), headers=[rel("?page=1")])])
+    wire = Wire([page_reply(ids("a", "b"), headers=[rel("?page=1")])])
     outer = httpx.Client(transport=wire) if injected else None
     client = (
         sdk.ToshlClient(token=TOKEN, http_client=outer, retry=NO_SLEEP)
@@ -1225,7 +1214,7 @@ def test_close_mid_iter_pages_blocks_next_fetch(injected):
 
 
 def test_get_wire():
-    wire = Wire([reply(b'{"id":"e1"}', headers=[rel("/entries?page=1")])])
+    wire = Wire([page_reply(b'{"id":"e1"}', headers=[rel("/entries?page=1")])])
     with make(wire) as client:
         entry = client.entries.get("e1")
     assert type(entry) is sdk.Entry and entry.id == "e1"
@@ -1272,7 +1261,7 @@ def test_invalid_id(identifier, exc):
     ],
 )
 def test_id_is_one_literal_path_segment(identifier):
-    wire = Wire([reply(b'{"id":"x"}')])
+    wire = Wire([page_reply(b'{"id":"x"}')])
     with make(wire) as client:
         client.entries.get(identifier)
     url = wire.requests[0].url
@@ -1321,7 +1310,7 @@ FULL_ENTRY = (
 
 @pytest.mark.parametrize("method", READS)
 def test_full_entry_fields(method):
-    wire = Wire([reply(raw(method, FULL_ENTRY))])
+    wire = Wire([page_reply(raw(method, FULL_ENTRY))])
     with make(wire) as client:
         entry = one(client, method)
     assert entry.id == "e1"
@@ -1443,7 +1432,7 @@ def test_entry_nulls_and_missing_keys(method, style):
     obj = {"id": "x"}
     if style == "null":
         obj.update(dict.fromkeys(ENTRY_NULLABLE))
-    wire = Wire([reply(body(method, obj))])
+    wire = Wire([page_reply(body(method, obj))])
     with make(wire) as client:
         entry = one(client, method)
     assert entry.id == "x"
@@ -1490,7 +1479,7 @@ NESTED_NULLABLE = {
 def test_nested_partial_objects_parse(method, key, style):
     model, fields = NESTED_NULLABLE[key]
     nested = dict.fromkeys(fields) if style == "null" else {}
-    wire = Wire([reply(body(method, {"id": "x", key: nested}))])
+    wire = Wire([page_reply(body(method, {"id": "x", key: nested}))])
     with make(wire) as client:
         entry = one(client, method)
     value = getattr(entry, attribute(key))
@@ -1511,7 +1500,7 @@ def test_tombstones_and_legacy_integer_flags(method, deleted, completed):
     obj = {"id": "x", "deleted": deleted}
     if completed is not None:
         obj["completed"] = completed
-    wire = Wire([reply(body(method, obj))])
+    wire = Wire([page_reply(body(method, obj))])
     with make(wire) as client:
         entry = one(client, method)
     assert entry.deleted is bool(deleted)
@@ -1521,7 +1510,7 @@ def test_tombstones_and_legacy_integer_flags(method, deleted, completed):
 
 @pytest.mark.parametrize("method", READS)
 def test_minimal_tombstone_and_empty_id(method):
-    wire = Wire([reply(body(method, {"id": "", "deleted": True}))])
+    wire = Wire([page_reply(body(method, {"id": "", "deleted": True}))])
     with make(wire) as client:
         entry = one(client, method)
     assert entry.id == "" and entry.deleted is True
@@ -1537,7 +1526,7 @@ def test_unknown_enum_strings_are_kept(method):
             "status": "future-status",
         },
     }
-    wire = Wire([reply(body(method, obj))])
+    wire = Wire([page_reply(body(method, obj))])
     with make(wire) as client:
         repeat = one(client, method).repeat
     assert repeat.frequency == "fortnightly-future"
@@ -1548,7 +1537,7 @@ def test_unknown_enum_strings_are_kept(method):
 @pytest.mark.parametrize("method", READS)
 def test_name_and_type_keys_go_to_extra(method):
     obj = {"id": "x", "name": "n", "type": "expense", "ids": ["a"]}
-    wire = Wire([reply(body(method, obj))])
+    wire = Wire([page_reply(body(method, obj))])
     with make(wire) as client:
         entry = one(client, method)
     assert entry.extra == {"name": "n", "type": "expense", "ids": ["a"]}
@@ -1574,7 +1563,7 @@ INTEGER_TOKEN_CASES = [
 def test_integer_fields_accept_only_integer_tokens(method, key, token):
     obj = '{"id":"x","repeat":{"%s":%s}}' % (key, token)
     texts_ = (obj,) if method == "get" else ('{"id":"ok"}', obj)
-    wire = Wire([reply(raw(method, *texts_))])
+    wire = Wire([page_reply(raw(method, *texts_))])
     with make(wire) as client:
         rejects(client, method)
     assert len(wire.requests) == 1
@@ -1607,7 +1596,7 @@ def test_exact_signed_amounts_and_rates(method, text):
         '{"id":"x","amount":%s,"currency":{"code":"EUR","rate":%s,"main_rate":%s},'
         '"transaction":{"amount":%s,"currency":{"code":"USD","rate":%s}}}'
     ) % ((text,) * 5)
-    wire = Wire([reply(raw(method, obj))])
+    wire = Wire([page_reply(raw(method, obj))])
     with make(wire) as client:
         entry = one(client, method)
     values = [
@@ -1640,7 +1629,7 @@ def test_transfer_shape(method):
             "currency": {"code": "USD", "rate": 1.08},
         },
     }
-    wire = Wire([reply(body(method, obj))])
+    wire = Wire([page_reply(body(method, obj))])
     with make(wire) as client:
         entry = one(client, method)
     assert entry.amount == -100 and entry.account == "checking"
@@ -1659,7 +1648,7 @@ def test_pending_import_and_split_shapes(method):
         "import": {"id": "imp", "connection": "conn", "pending": True},
         "split": {"parent": "p", "children": []},
     }
-    wire = Wire([reply(body(method, obj))])
+    wire = Wire([page_reply(body(method, obj))])
     with make(wire) as client:
         entry = one(client, method)
     assert entry.import_.pending is True and entry.import_.memo is None
@@ -1674,7 +1663,7 @@ def test_id_lists_keep_order_duplicates_and_empty(method, key):
         obj = {"id": "x", "tags": values}
         if key == "children":
             obj = {"id": "x", "split": {"children": values}}
-        wire = Wire([reply(body(method, obj))])
+        wire = Wire([page_reply(body(method, obj))])
         with make(wire) as client:
             entry = one(client, method)
         got = entry.tags if key == "tags" else entry.split.children
@@ -1740,7 +1729,7 @@ VALID_DATE_CASES = [(site, *case) for site in DATE_SITES for case in VALID_DATES
     in_depth(READS, VALID_DATE_CASES, {"get"}, VALID_DATE_CASES[:3]),
 )
 def test_strict_dates_valid(method, site, text, expected):
-    wire = Wire([reply(body(method, place(site, text)))])
+    wire = Wire([page_reply(body(method, place(site, text)))])
     with make(wire) as client:
         value = pick(one(client, method), site)
     assert type(value) is datetime.date and value == expected
@@ -1759,7 +1748,7 @@ INVALID_DATE_ROWS = in_depth(READS, INVALID_DATE_CASES, {"get"}, INVALID_DATE_SM
 def test_strict_dates_invalid(method, site, value):
     obj = place(site, value)
     objects = (obj,) if method == "get" else ({"id": "ok"}, obj)
-    wire = Wire([reply(body(method, *objects))])
+    wire = Wire([page_reply(body(method, *objects))])
     with make(wire) as client:
         rejects(client, method)
     assert len(wire.requests) == 1
@@ -1779,7 +1768,7 @@ INTEGER_SITES = ["interval", "count", "iteration"]
 )
 def test_integers_without_range_checks(method, key, text):
     obj = '{"id":"x","repeat":{"%s":%s}}' % (key, text)
-    wire = Wire([reply(raw(method, obj))])
+    wire = Wire([page_reply(raw(method, obj))])
     with make(wire) as client:
         value = getattr(one(client, method).repeat, key)
     assert type(value) is int and value == int(text)
@@ -1879,7 +1868,7 @@ def test_malformed_fields_reject_whole_response_without_retry(method, field, val
         content = json.dumps(obj).encode()
     else:
         content = json.dumps([{"id": "valid"}, obj, {"id": "after"}]).encode()
-    wire = Wire([reply(content, headers=[rel("?page=1")])])
+    wire = Wire([page_reply(content, headers=[rel("?page=1")])])
     with make(wire) as client:
         rejects(client, method)
     assert len(wire.requests) == 1
@@ -1898,7 +1887,7 @@ def test_malformed_fields_reject_whole_response_without_retry(method, field, val
 )
 def test_non_finite_numbers_rejected(method, text):
     content = text.encode() if method == "get" else raw(method, '{"id":"ok"}', text)
-    wire = Wire([reply(content)])
+    wire = Wire([page_reply(content)])
     with make(wire) as client:
         rejects(client, method)
     assert len(wire.requests) == 1
@@ -1923,7 +1912,7 @@ def test_non_finite_numbers_rejected(method, text):
     ],
 )
 def test_invalid_response_shapes(method, content):
-    wire = Wire([reply(content, headers=[rel("?page=1")])])
+    wire = Wire([page_reply(content, headers=[rel("?page=1")])])
     with make(wire) as client:
         rejects(client, method)
     assert len(wire.requests) == 1
@@ -1932,7 +1921,7 @@ def test_invalid_response_shapes(method, content):
 @pytest.mark.parametrize("method", READS)
 def test_wrong_container(method):
     content = b'[{"id":"x"}]' if method == "get" else b'{"id":"x"}'
-    wire = Wire([reply(content)])
+    wire = Wire([page_reply(content)])
     with make(wire) as client:
         rejects(client, method)
     assert len(wire.requests) == 1
@@ -1941,7 +1930,7 @@ def test_wrong_container(method):
 @pytest.mark.parametrize("method", LISTS)
 def test_empty_list_and_order(method):
     for content, expected in ((b"[]", []), (ids("b", "a", "b"), ["b", "a", "b"])):
-        wire = Wire([reply(content)])
+        wire = Wire([page_reply(content)])
         with make(wire) as client:
             assert [entry.id for entry in read(client, method)] == expected
 
@@ -1980,7 +1969,7 @@ def test_status_errors_without_retry(method, status, exception):
         ("X-RateLimit-Remaining", "8"),
         ("Location", "https://evil.invalid/"),
     ]
-    wire = Wire([reply(content, status, headers)])
+    wire = Wire([page_reply(content, status, headers)])
     with make(wire) as client:
         with pytest.raises(exception) as caught:
             read(client, method)
@@ -2004,11 +1993,15 @@ RETRY_FAILURES = [429, 500, 502, 503, 504, httpx.ConnectError, httpx.ReadTimeout
 )
 def test_retries_resend_the_same_request(method, failure):
     first = (
-        reply(b"{}", failure, [("Retry-After", "2"), ("X-RateLimit-Remaining", "0")])
+        page_reply(
+            b"{}", failure, [("Retry-After", "2"), ("X-RateLimit-Remaining", "0")]
+        )
         if isinstance(failure, int)
         else failure
     )
-    wire = Wire([first, reply(body(method), headers=[("X-RateLimit-Remaining", "5")])])
+    wire = Wire(
+        [first, page_reply(body(method), headers=[("X-RateLimit-Remaining", "5")])]
+    )
     delays = []
     policy = sdk.RetryPolicy(
         max_retries=1, initial_backoff=4, jitter=lambda: 0.5, sleep=delays.append
@@ -2045,7 +2038,7 @@ def test_retry_exhaustion_raises_last_error(method, failure, exception):
 
 @pytest.mark.parametrize("method", READS)
 def test_wait_budget_stops_retry(method):
-    wire = Wire([reply(b"{}", 429, [("Retry-After", "5")])])
+    wire = Wire([page_reply(b"{}", 429, [("Retry-After", "5")])])
     delays = []
     policy = sdk.RetryPolicy(max_retries=3, wait_budget=4, sleep=delays.append)
     with make(wire, retry=policy) as client, pytest.raises(errors.RateLimitError):
@@ -2107,7 +2100,7 @@ LEAKS = (SECRET, TOKEN, "31415", "9265", "2.7182818", "1987", "46.0569")
 def test_models_resources_and_pages_are_private(method, caplog):
     caplog.set_level(logging.DEBUG)
     headers = [rel(f"/entries?page=1&q={SECRET}"), ("Toshl-Modified", SECRET)]
-    wire = Wire([reply(body(method, PRIVATE_ENTRY), headers=headers)])
+    wire = Wire([page_reply(body(method, PRIVATE_ENTRY), headers=headers)])
     with make(wire) as client:
         result = call(client, method, **({} if method == "get" else PRIVATE_QUERY))
         shown = [client.entries, client]
@@ -2180,13 +2173,13 @@ def test_errors_do_not_disclose_query_or_payload(method, caplog):
         }
     )
     for step, exception in (
-        (reply(SECRET.encode(), 400), errors.ValidationError),
+        (page_reply(SECRET.encode(), 400), errors.ValidationError),
         (
-            reply(json.dumps({"id": SECRET, "date": SECRET}).encode()),
+            page_reply(json.dumps({"id": SECRET, "date": SECRET}).encode()),
             errors.ResponseDecodeError,
         ),
         (
-            reply(json.dumps([{"id": SECRET, "amount": SECRET}]).encode()),
+            page_reply(json.dumps([{"id": SECRET, "amount": SECRET}]).encode()),
             errors.ResponseDecodeError,
         ),
         (httpx.ConnectError, errors.ConnectionError),
@@ -2205,7 +2198,7 @@ def test_errors_do_not_disclose_query_or_payload(method, caplog):
 def test_pagination_errors_do_not_disclose_dates(method):
     wire = Wire(
         [
-            reply(
+            page_reply(
                 ids(SECRET),
                 headers=[rel(f"https://evil.invalid/entries?page=1&q={SECRET}")],
             )
@@ -2243,7 +2236,7 @@ def test_closed_client_sends_nothing(method):
 
 @pytest.mark.parametrize("method", READS)
 def test_owned_context_closes_after_error(method):
-    wire = Wire([reply(b"bad-json")])
+    wire = Wire([page_reply(b"bad-json")])
     with pytest.raises(errors.ResponseDecodeError), make(wire) as client:
         read(client, method)
     assert wire.closed
@@ -2257,8 +2250,8 @@ def test_owned_context_closes_after_error(method):
 def test_injected_client_cannot_change_origin_auth_or_redirects(method, timeout):
     wire = Wire(
         [
-            reply(body(method)),
-            reply(b"{}", 302, [("Location", "https://evil.invalid/")]),
+            page_reply(body(method)),
+            page_reply(b"{}", 302, [("Location", "https://evil.invalid/")]),
         ]
     )
     with httpx.Client(
@@ -2293,7 +2286,7 @@ def test_injected_client_cannot_change_origin_auth_or_redirects(method, timeout)
 
 @pytest.mark.parametrize("injected", [False, True])
 def test_close_mid_iteration_yields_received_items_only(injected):
-    wire = Wire([reply(ids("a", "b"), headers=[rel("?page=1")])])
+    wire = Wire([page_reply(ids("a", "b"), headers=[rel("?page=1")])])
     outer = httpx.Client(transport=wire) if injected else None
     client = (
         sdk.ToshlClient(token=TOKEN, http_client=outer, retry=NO_SLEEP)

@@ -14,21 +14,25 @@ from decimal import Decimal
 
 import httpx
 import pytest
-
-import toshl_sdk as sdk
-from toshl_sdk import errors
-
 from _support import (
     LocalDate,
     LocalDateTime,
     Num,
-    Stream,
     assert_quiet,
     assert_unchained,
     reply,
     texts,
     wire_json,
 )
+from _support import (
+    Wire as SupportWire,
+)
+from _support import (
+    make as support_make,
+)
+
+import toshl_sdk as sdk
+from toshl_sdk import errors
 
 TOKEN = "synthetic-private-token-issue28"
 SECRET = "synthetic-private-marker-issue28"
@@ -40,39 +44,12 @@ KEYWORD = inspect.Parameter.KEYWORD_ONLY
 EMPTY = inspect.Parameter.empty
 
 
-class Wire(httpx.MockTransport):
-    """Answers scripted steps in order and records every request it receives."""
-
-    def __init__(self, steps):
-        self.steps = list(steps)
-        self.requests = []
-        self.streams = []
-        self.raised = []
-        super().__init__(self.handle)
-
-    def handle(self, request):
-        self.requests.append(request)
-        assert len(self.requests) <= len(self.steps), "unexpected request"
-        step = self.steps[len(self.requests) - 1]
-        if isinstance(step, type) and issubclass(step, Exception):
-            exc = step(SECRET, request=request)
-            self.raised.append(exc)
-            raise exc
-        status, content, headers = step
-        stream = Stream(content)
-        self.streams.append(stream)
-        return httpx.Response(status, stream=stream, headers=headers)
+class Wire(SupportWire):
+    secret = SECRET
 
 
 def make(wire, sleeps=None, max_retries=3):
-    sleeps = [] if sleeps is None else sleeps
-    retry = sdk.RetryPolicy(
-        max_retries=max_retries,
-        sleep=sleeps.append,
-        clock=lambda: 1_700_000_000.0,
-        jitter=lambda: 0.5,
-    )
-    return sdk.ToshlClient(token=TOKEN, transport=wire, retry=retry)
+    return support_make(wire, TOKEN, sleeps=sleeps, max_retries=max_retries)
 
 
 def query(request):

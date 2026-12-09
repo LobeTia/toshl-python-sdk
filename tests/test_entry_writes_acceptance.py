@@ -17,16 +17,12 @@ from urllib.parse import unquote
 
 import httpx
 import pytest
-
-import toshl_sdk as sdk
-from toshl_sdk import errors
-
 from _support import (
-    safe_id,
+    assert_markers_private,
+    DEFAULT_TIMEOUT,
     LocalDate,
     LocalDateTime,
     Num,
-    Stream,
     assert_not_chained,
     assert_quiet,
     assert_unchained,
@@ -37,12 +33,20 @@ from _support import (
     texts,
     wire_json,
 )
+from _support import (
+    Wire as SupportWire,
+)
+from _support import (
+    make as support_make,
+)
+
+import toshl_sdk as sdk
+from toshl_sdk import errors
 
 TOKEN = "synthetic-private-token-issue8"
 SECRET = "synthetic-private-marker-issue8"
 AUTH = "Basic " + base64.b64encode((TOKEN + ":").encode()).decode()
 ACCEPT = "application/vnd.toshl+json; version=1, application/json"
-DEFAULT_TIMEOUT = {"connect": 5, "pool": 5, "read": 30, "write": 30}
 CLOCK = 1_700_000_000.0
 JITTER = 0.5
 WRITES = ["create", "update", "delete"]
@@ -51,73 +55,13 @@ ENTRY_ID = "e-1"
 DAY = datetime.date(2026, 1, 2)
 
 
-class FailingStream(Stream):
-    """Response body whose read fails with an HTTPX transport error."""
-
-    def __init__(self, exc_type):
-        super().__init__(b"")
-        self.exc_type = exc_type
-
-    def __iter__(self):
-        raise self.exc_type(SECRET)
-        yield b""  # pragma: no cover
-
-
-class Wire(httpx.MockTransport):
-    """Answers scripted steps in order and records every request it receives.
-
-    A step is ``(status, content, headers)``, an HTTPX exception class to raise
-    (the raised instance is kept in ``raised``) or
-    ``("body-fails", exc_type[, status])`` for a response whose body read fails.
-    """
-
-    def __init__(self, steps):
-        self.steps = list(steps)
-        self.requests = []
-        self.streams = []
-        self.raised = []
-        self.closed = False
-        super().__init__(self.handle)
-
-    def handle(self, request):
-        self.requests.append(request)
-        assert len(self.requests) <= len(self.steps), "unexpected request"
-        step = self.steps[len(self.requests) - 1]
-        if isinstance(step, type) and issubclass(step, Exception):
-            if issubclass(step, httpx.RequestError):
-                exc = step(SECRET, request=request)
-            else:
-                exc = step(SECRET)
-            self.raised.append(exc)
-            raise exc
-        if step[0] == "body-fails":
-            status = step[2] if len(step) > 2 else 200
-            stream = FailingStream(step[1])
-            self.streams.append(stream)
-            return httpx.Response(status, stream=stream)
-        status, content, headers = step
-        stream = Stream(content)
-        self.streams.append(stream)
-        return httpx.Response(status, stream=stream, headers=headers)
-
-    def close(self):
-        self.closed = True
-        super().close()
+class Wire(SupportWire):
+    secret = SECRET
 
 
 def make(wire, sleeps=None, max_retries=3, **kwargs):
     """Client whose RetryPolicy records sleeps and uses a fixed clock and jitter."""
-    sleeps = [] if sleeps is None else sleeps
-    kwargs.setdefault(
-        "retry",
-        sdk.RetryPolicy(
-            max_retries=max_retries,
-            sleep=sleeps.append,
-            clock=lambda: CLOCK,
-            jitter=lambda: JITTER,
-        ),
-    )
-    return sdk.ToshlClient(token=TOKEN, transport=wire, **kwargs)
+    return support_make(wire, TOKEN, sleeps=sleeps, max_retries=max_retries, **kwargs)
 
 
 def assert_on_origin(request, method, timeout=None):
@@ -2198,9 +2142,7 @@ MARKED_BODY = json.dumps(
 
 
 def assert_private(*values):
-    rendered = texts(*values)
-    for marker in MARKERS:
-        assert marker not in rendered, marker
+    assert_markers_private(MARKERS, *values)
 
 
 def test_models_and_results_are_private(caplog, capsys, recwarn):

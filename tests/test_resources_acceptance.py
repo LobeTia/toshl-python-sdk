@@ -9,11 +9,18 @@ from urllib.parse import quote
 
 import httpx
 import pytest
+from _support import (
+    Wire as SupportWire,
+)
+from _support import (
+    make as support_make,
+)
+from _support import (
+    one_per_key,
+)
 
 import toshl_sdk as sdk
 from toshl_sdk import errors
-
-from _support import one_per_key
 
 RESOURCES = [
     ("accounts", "Account", 200),
@@ -38,33 +45,13 @@ TOKEN = "synthetic-private-token-issue3"
 SECRET = "synthetic-private-record-issue3"
 
 
-class Wire(httpx.MockTransport):
-    def __init__(self, steps):
-        self.steps = list(steps)
-        self.requests = []
-        self.responses = []
-        self.closed = False
-        super().__init__(self.handle)
-
-    def handle(self, request):
-        self.requests.append(request)
-        assert len(self.requests) <= len(self.steps), (
-            "unexpected request/pagination/retry"
-        )
-        step = self.steps[len(self.requests) - 1]
-        if isinstance(step, type) and issubclass(step, Exception):
-            raise step(SECRET, request=request)
-        status, body, headers = step
-        response = httpx.Response(status, content=body, headers=headers)
-        self.responses.append(response)
-        return response
-
-    def close(self):
-        self.closed = True
-        super().close()
+class Wire(SupportWire):
+    secret = SECRET
+    buffered = True
+    unexpected = "unexpected request/pagination/retry"
 
 
-def reply(body=b'{"id":"x"}', status=200, headers=None):
+def record_reply(body=b'{"id":"x"}', status=200, headers=None):
     return status, body, headers or {}
 
 
@@ -74,10 +61,7 @@ def body_for(method, obj=None):
 
 
 def make(wire, **kwargs):
-    kwargs.setdefault(
-        "retry", sdk.RetryPolicy(sleep=lambda _: pytest.fail("unexpected sleep"))
-    )
-    return sdk.ToshlClient(token=TOKEN, transport=wire, **kwargs)
+    return support_make(wire, TOKEN, recording=False, **kwargs)
 
 
 def read(client, resource, method, **kwargs):
@@ -90,7 +74,7 @@ def read(client, resource, method, **kwargs):
 def test_typed_defaults_wire_single_page(resource, model, default, method):
     wire = Wire(
         [
-            reply(
+            record_reply(
                 body_for(method),
                 headers={"Link": '<https://api.toshl.com/tags?page=9>; rel="next"'},
             )
@@ -165,7 +149,7 @@ def test_all_query_encoding(resource, model, default, deleted):
         expected.update(
             categories="", used_with_tags="t2,t1,t1", used_with_categories=" c ,d"
         )
-    wire = Wire([reply(b"[]")])
+    wire = Wire([record_reply(b"[]")])
     with make(wire) as client:
         assert read(client, resource, "list", **kwargs) == []
     assert dict(wire.requests[0].url.params) == expected
@@ -185,7 +169,7 @@ def test_none_empty_and_keyword_only(resource, model, default):
             used_with_tags_min=None,
             used_with_categories=[],
         )
-    wire = Wire([reply(b"[]")])
+    wire = Wire([record_reply(b"[]")])
     with make(wire) as client:
         read(client, resource, "list", **kwargs)
         with pytest.raises(TypeError):
@@ -346,7 +330,7 @@ def test_invalid_id(resource, model, default, identifier, exc):
     ],
 )
 def test_id_is_one_literal_path_segment(resource, model, default, identifier):
-    wire = Wire([reply()])
+    wire = Wire([record_reply()])
     with make(wire) as client:
         getattr(client, resource).get(identifier)
     url = wire.requests[0].url
@@ -376,7 +360,7 @@ def test_null_tombstones_and_unknown_enums(resource, method, deleted):
         )
     if resource == "tags":
         payload["category"] = None
-    wire = Wire([reply(body_for(method, payload))])
+    wire = Wire([record_reply(body_for(method, payload))])
     with make(wire) as client:
         result = read(client, resource, method)
         obj = result[0] if method == "list" else result
@@ -402,7 +386,7 @@ def test_extras_recursive_precision_and_privacy(resource, method, caplog):
         + SECRET
         + '"},"counts":{"total":3},"count":2,"unknown":[1,0.12345678901234567890123456789,{"n":-0.000000000000000000001}]}'
     ).encode()
-    wire = Wire([reply(b"[" + raw + b"]" if method == "list" else raw)])
+    wire = Wire([record_reply(b"[" + raw + b"]" if method == "list" else raw)])
     with make(wire) as client:
         result = read(client, resource, method)
         obj = result[0] if method == "list" else result
@@ -428,7 +412,7 @@ def test_extras_recursive_precision_and_privacy(resource, method, caplog):
 @pytest.mark.parametrize("method", ["get", "list"])
 def test_money_currency_exact_and_safe(method):
     raw = b'{"id":"x","balance":12345678901234567890.1234567890123456789,"initial_balance":-42,"limit":0,"currency":{"code":"FUTURE","rate":0.123456789012345678901,"main_rate":2,"fixed":false,"extra":{"x":1.25}}}'
-    wire = Wire([reply(b"[" + raw + b"]" if method == "list" else raw)])
+    wire = Wire([record_reply(b"[" + raw + b"]" if method == "list" else raw)])
     with make(wire) as client:
         result = read(client, "accounts", method)
     obj = result[0] if method == "list" else result
@@ -452,7 +436,7 @@ def test_money_currency_exact_and_safe(method):
 @pytest.mark.parametrize("resource,model,default", RESOURCES)
 def test_list_order_duplicates_and_tombstones(resource, model, default):
     payload = [{"id": "b", "deleted": True}, {"id": "a"}, {"id": "b"}]
-    wire = Wire([reply(json.dumps(payload).encode()), reply(b"[]")])
+    wire = Wire([record_reply(json.dumps(payload).encode()), record_reply(b"[]")])
     with make(wire) as client:
         result = read(client, resource, "list")
         assert [x.id for x in result] == ["b", "a", "b"]
@@ -506,7 +490,7 @@ def test_malformed_known_fields_fail_whole_response_without_retry(
 ):
     obj = {"id": "x", key: value}
     payload = [{"id": "valid"}, obj] if method == "list" else obj
-    wire = Wire([reply(json.dumps(payload).encode())])
+    wire = Wire([record_reply(json.dumps(payload).encode())])
     with make(wire) as client, pytest.raises(errors.ResponseDecodeError) as caught:
         read(client, resource, method)
     assert len(wire.requests) == 1
@@ -530,7 +514,7 @@ SHAPES_BAD = [
     read_rows(SHAPES_BAD, [b"null", b"[1]"], depth=(("tags", "list"), ("tags", "get"))),
 )
 def test_invalid_shapes_json(resource, method, body):
-    wire = Wire([reply(body)])
+    wire = Wire([record_reply(body)])
     with make(wire) as client, pytest.raises(errors.ResponseDecodeError):
         read(client, resource, method)
     assert len(wire.requests) == 1
@@ -538,7 +522,7 @@ def test_invalid_shapes_json(resource, method, body):
 
 @pytest.mark.parametrize("resource,method", READS)
 def test_wrong_container(resource, method):
-    wire = Wire([reply(b'{"id":"x"}' if method == "list" else b'[{"id":"x"}]')])
+    wire = Wire([record_reply(b'{"id":"x"}' if method == "list" else b'[{"id":"x"}]')])
     with make(wire) as client, pytest.raises(errors.ResponseDecodeError):
         read(client, resource, method)
 
@@ -575,7 +559,7 @@ def test_status_errors_no_retry_and_rate_limit(resource, method, status, excepti
     )
     wire = Wire(
         [
-            reply(
+            record_reply(
                 payload,
                 status,
                 {
@@ -616,12 +600,12 @@ RETRY_CASES = [
 )
 def test_retry_shared_transport(resource, method, failure, injected):
     first = (
-        reply(b"{}", failure, {"Retry-After": "2", "X-RateLimit-Remaining": "0"})
+        record_reply(b"{}", failure, {"Retry-After": "2", "X-RateLimit-Remaining": "0"})
         if isinstance(failure, int)
         else failure
     )
     wire = Wire(
-        [first, reply(body_for(method), headers={"X-RateLimit-Remaining": "7"})]
+        [first, record_reply(body_for(method), headers={"X-RateLimit-Remaining": "7"})]
     )
     delays = []
     policy = sdk.RetryPolicy(
@@ -650,7 +634,7 @@ def test_retry_shared_transport(resource, method, failure, injected):
 @pytest.mark.parametrize("resource,method", READS)
 @pytest.mark.parametrize("budget", [0, 3])
 def test_retry_exhaustion_and_budget(resource, method, budget):
-    wire = Wire([reply(b"{}", 429, {"Retry-After": "2"})] * 2)
+    wire = Wire([record_reply(b"{}", 429, {"Retry-After": "2"})] * 2)
     delays = []
     with (
         make(
@@ -672,8 +656,8 @@ def test_retry_exhaustion_and_budget(resource, method, budget):
 def test_injected_auth_timeout_redirect_and_lifecycle(resource, method, timeout):
     wire = Wire(
         [
-            reply(body_for(method)),
-            reply(b"{}", 302, {"Location": "https://evil.invalid/"}),
+            record_reply(body_for(method)),
+            record_reply(b"{}", 302, {"Location": "https://evil.invalid/"}),
         ]
     )
     with httpx.Client(
@@ -718,7 +702,7 @@ def test_injected_auth_timeout_redirect_and_lifecycle(resource, method, timeout)
 
 @pytest.mark.parametrize("resource,method", READS)
 def test_owned_context_closes_after_error(resource, method):
-    wire = Wire([reply(b"bad-json")])
+    wire = Wire([record_reply(b"bad-json")])
     with pytest.raises(errors.ResponseDecodeError), make(wire) as client:
         read(client, resource, method)
     assert wire.closed
@@ -733,7 +717,7 @@ def test_owned_context_closes_after_error(resource, method):
     + [(r, "type", t) for r in ("tags", "categories") for t in ("income", "expense")],
 )
 def test_allowed_filter_values(resource, key, value):
-    wire = Wire([reply(b"[]")])
+    wire = Wire([record_reply(b"[]")])
     with make(wire) as client:
         read(client, resource, "list", page=0, per_page=10, **{key: value})
     assert wire.requests[0].url.params[key] == value
@@ -746,7 +730,7 @@ def test_allowed_filter_values(resource, key, value):
     [{"code": "UNKNOWN"}, {"code": "", "rate": None, "main_rate": None, "fixed": None}],
 )
 def test_currency_missing_and_null_optional_fields(method, currency):
-    wire = Wire([reply(body_for(method, {"id": "x", "currency": currency}))])
+    wire = Wire([record_reply(body_for(method, {"id": "x", "currency": currency}))])
     with make(wire) as client:
         result = read(client, "accounts", method)
     obj = result[0] if method == "list" else result
@@ -789,14 +773,14 @@ def test_transport_error_exhaustion_privacy(resource, method, failure, exception
 def test_rate_limit_updates_at_retry_and_resets(resource, method):
     wire = Wire(
         [
-            reply(
+            record_reply(
                 b"{}", 503, {"X-RateLimit-Limit": "120", "X-RateLimit-Remaining": "0"}
             ),
-            reply(
+            record_reply(
                 body_for(method),
                 headers={"X-RateLimit-Limit": "bad", "X-RateLimit-Remaining": "5"},
             ),
-            reply(body_for(method)),
+            record_reply(body_for(method)),
         ]
     )
     snapshots = []
@@ -817,7 +801,7 @@ def test_rate_limit_updates_at_retry_and_resets(resource, method):
 @pytest.mark.parametrize("resource,method", READS)
 def test_error_raw_body_and_query_privacy(resource, method, caplog):
     caplog.set_level(logging.DEBUG)
-    wire = Wire([reply(SECRET.encode(), 400)])
+    wire = Wire([record_reply(SECRET.encode(), 400)])
     with make(wire) as client:
         with pytest.raises(errors.ValidationError) as caught:
             operation = getattr(getattr(client, resource), method)
@@ -843,7 +827,11 @@ def test_public_model_exports(name):
 def test_decode_error_redacts_payload(resource, method, caplog):
     caplog.set_level(logging.DEBUG)
     wire = Wire(
-        [reply(body_for(method, {"id": SECRET, "name": [SECRET], "extra": SECRET}))]
+        [
+            record_reply(
+                body_for(method, {"id": SECRET, "name": [SECRET], "extra": SECRET})
+            )
+        ]
     )
     with make(wire) as client, pytest.raises(errors.ResponseDecodeError) as caught:
         read(client, resource, method)

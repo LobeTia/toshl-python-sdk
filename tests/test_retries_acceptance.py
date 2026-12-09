@@ -16,13 +16,14 @@ import httpx
 import pytest
 from toshl_sdk import Profile, RateLimit, RetryPolicy, ToshlClient, errors
 
+from _support import DEFAULT_TIMEOUT
+
 TOKEN = "synthetic-token-7af39"
 EMAIL = "private-person@example.invalid"
 BODY_SECRET = "opaque-response-secret-32c"
 QUERY_SECRET = "private-query-marker-93a"
 AUTH = "Basic " + base64.b64encode((TOKEN + ":").encode()).decode()
 ACCEPT = "application/vnd.toshl+json; version=1, application/json"
-DEFAULT_TIMEOUT = {"connect": 5.0, "pool": 5.0, "read": 30.0, "write": 30.0}
 NOW = 1_700_000_000.0  # synthetic epoch seconds for the injected clock
 PROFILE_BODY = b'{"id":"person-7"}'
 ERROR_BODY = (

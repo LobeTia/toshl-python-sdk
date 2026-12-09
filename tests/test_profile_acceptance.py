@@ -11,6 +11,8 @@ from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from toshl_sdk import Profile, RetryPolicy, ToshlClient, errors
 
+from _support import DEFAULT_TIMEOUT
+
 TOKEN = "synthetic-token-7af39"
 EMAIL = "private-person@example.invalid"
 FIRST = "SyntheticFirstSecret"
@@ -18,7 +20,6 @@ LAST = "SyntheticLastSecret"
 BODY_SECRET = "opaque-response-secret-32c"
 QUERY_SECRET = "private-query-marker-93a"
 AUTH = "Basic " + base64.b64encode((TOKEN + ":").encode()).decode()
-DEFAULT_TIMEOUT = {"connect": 5.0, "pool": 5.0, "read": 30.0, "write": 30.0}
 
 
 class RecordingTransport(httpx.MockTransport):

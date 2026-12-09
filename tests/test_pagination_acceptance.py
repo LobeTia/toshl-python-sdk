@@ -11,17 +11,23 @@ import typing
 
 import httpx
 import pytest
-
-import toshl_sdk as sdk
-from toshl_sdk import errors
-
 from _support import (
+    DEFAULT_TIMEOUT,
     drain,
     flat,
     in_depth,
     no_sleep,
     shape,
 )
+from _support import (
+    Wire as SupportWire,
+)
+from _support import (
+    make as support_make,
+)
+
+import toshl_sdk as sdk
+from toshl_sdk import errors
 
 RESOURCES = [
     ("accounts", "Account", 200),
@@ -35,7 +41,6 @@ TOKEN = "synthetic-private-token-issue4"
 SECRET = "synthetic-private-marker-issue4"
 AUTH = "Basic " + base64.b64encode((TOKEN + ":").encode()).decode()
 ACCEPT = "application/vnd.toshl+json; version=1, application/json"
-DEFAULT_TIMEOUT = {"connect": 5, "pool": 5, "read": 30, "write": 30}
 REASONS = {"malformed", "unsafe", "repeated", "limit"}
 # The contract names these conditions but does not map them to one reason;
 # a stateful reason ("repeated", "limit") would be wrong for them.
@@ -52,27 +57,9 @@ PAGE_FIELDS = {
 }
 
 
-class Wire(httpx.MockTransport):
-    """Answers scripted steps in order and records every request it receives."""
-
-    def __init__(self, steps):
-        self.steps = list(steps)
-        self.requests = []
-        self.closed = False
-        super().__init__(self.handle)
-
-    def handle(self, request):
-        self.requests.append(request)
-        assert len(self.requests) <= len(self.steps), "unexpected request"
-        step = self.steps[len(self.requests) - 1]
-        if isinstance(step, type) and issubclass(step, Exception):
-            raise step(SECRET, request=request)
-        status, body, headers = step
-        return httpx.Response(status, content=body, headers=headers)
-
-    def close(self):
-        self.closed = True
-        super().close()
+class Wire(SupportWire):
+    secret = SECRET
+    buffered = True
 
 
 def body(*ids):
@@ -104,8 +91,7 @@ NO_SLEEP = sdk.RetryPolicy(sleep=no_sleep)
 
 
 def make(wire, **kwargs):
-    kwargs.setdefault("retry", NO_SLEEP)
-    return sdk.ToshlClient(token=TOKEN, transport=wire, **kwargs)
+    return support_make(wire, TOKEN, recording=False, **kwargs)
 
 
 def call(client, resource, method, **kwargs):
