@@ -2,7 +2,7 @@
 
 import builtins
 from collections.abc import Callable, Iterator, Sequence
-from typing import Generic, Protocol, TypeVar, cast
+from typing import Generic, Literal, Protocol, TypeVar, cast
 
 from . import errors
 from ._account_writes import AccountCreate, AccountCreated, AccountUpdate
@@ -238,7 +238,7 @@ class _Accounts(_AccountsSpec, _ReadResource[Account]):
         response = self._transport.write(self._update_plan(request))
         return self._update_result(request, response)
 
-    def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
+    def delete(self, id: str, *, confirm_linked_effects: Literal[True]) -> None:
         """Delete after a read; requires ``accounts:rw`` and ``accounts:r``.
 
         Documented effects: the only account cannot be deleted, its entries
@@ -410,7 +410,7 @@ class _Categories(_CategoriesSpec, _ReadResource[Category]):
         response = self._transport.write(self._update_plan(request))
         return self._update_result(request, response)
 
-    def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
+    def delete(self, id: str, *, confirm_linked_effects: Literal[True]) -> None:
         """Delete after a read; requires ``categories:rw`` and ``categories:r``.
 
         Linked effects are undocumented and applied server-side, maybe
@@ -596,7 +596,7 @@ class _Tags(_TagsSpec, _ReadResource[Tag]):
         response = self._transport.write(self._update_plan(request))
         return self._update_result(request, response)
 
-    def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
+    def delete(self, id: str, *, confirm_linked_effects: Literal[True]) -> None:
         """Delete after a read; requires ``tags:rw`` and ``tags:r``.
 
         Linked effects are undocumented and applied server-side, maybe

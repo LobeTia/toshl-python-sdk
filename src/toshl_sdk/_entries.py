@@ -17,7 +17,7 @@ from ._params import _put, _query, _sequence, _text
 from ._resources import _ReadBase, _ReadResource
 from ._sync import SyncCheckpoint, SyncRun
 from ._transport import _Transport, _WritePlan, _Written
-from ._write_core import _created, _updated
+from ._write_core import Scope, _created, _updated
 
 
 def _day(value: datetime.date) -> str:
@@ -116,14 +116,12 @@ class _EntriesSpec(_ReadBase[Entry]):
             method="PUT",
             path=self._member(request.id),
             content=request._wire(),
-            entry_id=request.id,
+            resource_id=request.id,
             params=params,
         )
 
     def _update_result(self, request: EntryUpdate, written: _Written) -> Entry | None:
-        return _updated(
-            written.status, request.id, written.content, _parse_entry, entry=True
-        )
+        return _updated(written.status, request.id, written.content, _parse_entry)
 
     def _delete_check(
         self, scope: str | None, confirm_linked_effects: bool
@@ -157,7 +155,7 @@ class _EntriesSpec(_ReadBase[Entry]):
             method="DELETE",
             path=self._member(id),
             content=None,
-            entry_id=id,
+            resource_id=id,
             params=params,
         )
 
@@ -442,7 +440,7 @@ class _Entries(_EntriesSpec, _ReadResource[Entry]):
         self,
         request: EntryUpdate,
         *,
-        scope: str | None = None,
+        scope: Scope | None = None,
         delete_after_date: datetime.date | None = None,
         delete_after_count: int | None = None,
     ) -> Entry | None:
@@ -476,7 +474,7 @@ class _Entries(_EntriesSpec, _ReadResource[Entry]):
         self,
         id: str,
         *,
-        scope: str | None = None,
+        scope: Scope | None = None,
         confirm_linked_effects: bool = False,
     ) -> None:
         """Delete an entry; requires ``entries:rw``.

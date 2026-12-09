@@ -5,7 +5,6 @@ never appear in a repr, str or exception message of anything here.
 """
 
 import datetime
-import enum
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import FrozenInstanceError, dataclass
@@ -15,7 +14,15 @@ from typing import Self
 from . import errors
 from ._entry_models import Entry, EntryRepeat, EntryTransaction
 from ._params import _segment, _sequence
-from ._write_core import _body, _currency_fields, _custom, _tree, _unsupported
+from ._write_core import (
+    KEEP,
+    Keep,
+    _body,
+    _currency_fields,
+    _custom,
+    _tree,
+    _unsupported,
+)
 
 _LIMIT = Decimal(10**15)
 _ENTRY = errors.UnsupportedEntryError
@@ -31,15 +38,6 @@ _MAX_INTERVAL = 127
 # Extra keys of a read repeat: sent back, or (template_*) dropped as read-only.
 _REPEAT_SENT = ("byday", "bymonthday", "bysetpos", "entries")
 _REPEAT_DROPPED = ("template_start", "template_end")
-
-
-class _Missing(enum.Enum):
-    """Type of the default of ``from_entry`` changes: keep the read value."""
-
-    KEEP = enum.auto()
-
-
-_KEEP = _Missing.KEEP
 
 
 # Validation
@@ -141,7 +139,7 @@ def _flag(value: object) -> bool | None:
 
 
 @dataclass(frozen=True, kw_only=True, eq=False, repr=False)
-class RepeatRule:
+class EntryRepeatSpec:
     """Repeat rule of a new entry; validated at construction.
 
     ``count`` can be given instead of ``end``, never both. ``byday``,
@@ -197,7 +195,7 @@ class RepeatRule:
 
 
 @dataclass(frozen=True, kw_only=True, eq=False, repr=False)
-class TransferCompanion:
+class EntryTransactionSpec:
     """The other half of a new transfer: its account and currency.
 
     ``rate`` and ``fixed`` are optional. Validated at construction.
@@ -245,16 +243,16 @@ class EntryCreate:
     tags: Sequence[str] | None = None
     completed: bool | None = None
     custom: Mapping[str, object] | None = None
-    repeat: RepeatRule | None = None
-    transaction: TransferCompanion | None = None
+    repeat: EntryRepeatSpec | None = None
+    transaction: EntryTransactionSpec | None = None
 
     def __post_init__(self) -> None:
-        if self.repeat is not None and not isinstance(self.repeat, RepeatRule):
-            raise TypeError("repeat must be a RepeatRule.")
+        if self.repeat is not None and not isinstance(self.repeat, EntryRepeatSpec):
+            raise TypeError("repeat must be a EntryRepeatSpec.")
         if self.transaction is not None and not isinstance(
-            self.transaction, TransferCompanion
+            self.transaction, EntryTransactionSpec
         ):
-            raise TypeError("transaction must be a TransferCompanion.")
+            raise TypeError("transaction must be a EntryTransactionSpec.")
         values = {
             "amount": _amount(self.amount),
             "currency": _code(self.currency),
@@ -407,14 +405,14 @@ class EntryUpdate:
         cls,
         entry: Entry,
         *,
-        amount: Decimal | int | None | _Missing = _KEEP,
-        currency: str | None | _Missing = _KEEP,
-        date: datetime.date | None | _Missing = _KEEP,
-        account: str | None | _Missing = _KEEP,
-        category: str | None | _Missing = _KEEP,
-        desc: str | None | _Missing = _KEEP,
-        tags: Sequence[str] | None | _Missing = _KEEP,
-        completed: bool | None | _Missing = _KEEP,
+        amount: Decimal | int | None | Keep = KEEP,
+        currency: str | None | Keep = KEEP,
+        date: datetime.date | None | Keep = KEEP,
+        account: str | None | Keep = KEEP,
+        category: str | None | Keep = KEEP,
+        desc: str | None | Keep = KEEP,
+        tags: Sequence[str] | None | Keep = KEEP,
+        completed: bool | None | Keep = KEEP,
     ) -> Self:
         """Build an update from a freshly read ``entry``.
 
@@ -453,18 +451,18 @@ class EntryUpdate:
         fields["date"] = cls._pick_date(entry, date)
         fields["account"] = cls._pick_text(entry.account, account)
         fields["category"] = cls._pick_text(entry.category, category)
-        if isinstance(desc, _Missing):
+        if isinstance(desc, Keep):
             read_desc = entry.desc
             if read_desc is not None:
                 fields["desc"] = _scalar(read_desc, str)
         elif desc is not None:
             fields["desc"] = _desc(desc)
-        if isinstance(tags, _Missing):
+        if isinstance(tags, Keep):
             if entry.tags is not None:
                 fields["tags"] = _tree(list(entry.tags))
         elif tags is not None:
             fields["tags"] = list(_tags(tags) or ())
-        if isinstance(completed, _Missing):
+        if isinstance(completed, Keep):
             if entry.completed is not None:
                 fields["completed"] = _scalar(entry.completed, bool)
         elif completed is not None:
@@ -502,16 +500,16 @@ class EntryUpdate:
         return update
 
     @staticmethod
-    def _pick_amount(entry: Entry, change: Decimal | int | None | _Missing) -> object:
-        if not isinstance(change, _Missing):
+    def _pick_amount(entry: Entry, change: Decimal | int | None | Keep) -> object:
+        if not isinstance(change, Keep):
             return _amount(change)
         if entry.amount is None:
             raise _unsupported(_LACKS, _ENTRY) from None
         return _tree(_scalar(entry.amount, Decimal))
 
     @staticmethod
-    def _pick_currency(entry: Entry, change: str | None | _Missing) -> object:
-        if not isinstance(change, _Missing):
+    def _pick_currency(entry: Entry, change: str | None | Keep) -> object:
+        if not isinstance(change, Keep):
             code = _code(change)
             if entry.currency is not None and entry.currency.code == code:
                 return _currency_fields(entry.currency, _LACKS, _ENTRY)
@@ -521,16 +519,16 @@ class EntryUpdate:
         return _currency_fields(entry.currency, _LACKS, _ENTRY)
 
     @staticmethod
-    def _pick_date(entry: Entry, change: datetime.date | None | _Missing) -> object:
-        if not isinstance(change, _Missing):
+    def _pick_date(entry: Entry, change: datetime.date | None | Keep) -> object:
+        if not isinstance(change, Keep):
             return datetime.date.isoformat(_day(change))
         if entry.date is None:
             raise _unsupported(_LACKS, _ENTRY) from None
         return datetime.date.isoformat(_day(entry.date))
 
     @staticmethod
-    def _pick_text(read: str | None, change: str | None | _Missing) -> object:
-        if not isinstance(change, _Missing):
+    def _pick_text(read: str | None, change: str | None | Keep) -> object:
+        if not isinstance(change, Keep):
             return _name(change)
         if read is None:
             raise _unsupported(_LACKS, _ENTRY) from None

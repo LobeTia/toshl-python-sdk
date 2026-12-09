@@ -6,10 +6,12 @@ from decimal import Decimal
 from typing import Self
 
 from ._category_tag_writes import _name
-from ._entry_writes import _KEEP, _amount, _code, _Missing
+from ._entry_writes import _amount, _code
 from ._models import Account
 from ._params import _segment
 from ._write_core import (
+    KEEP,
+    Keep,
     _body,
     _currency_fields,
     _custom,
@@ -131,11 +133,11 @@ class AccountUpdate(_Update):
         cls,
         account: Account,
         *,
-        name: str | None | _Missing = _KEEP,
-        currency: str | None | _Missing = _KEEP,
-        type: str | None | _Missing = _KEEP,
-        initial_balance: Decimal | int | None | _Missing = _KEEP,
-        parent: str | None | _Missing = _KEEP,
+        name: str | None | Keep = KEEP,
+        currency: str | None | Keep = KEEP,
+        type: str | None | Keep = KEEP,
+        initial_balance: Decimal | int | None | Keep = KEEP,
+        parent: str | None | Keep = KEEP,
     ) -> Self:
         """Build an update from a freshly read ``account``.
 
@@ -157,7 +159,7 @@ class AccountUpdate(_Update):
             raise _unsupported("Account has fields this SDK cannot send.") from None
         if name is None or currency is None or initial_balance is None:
             raise ValueError("Required fields must not be None.")
-        picked_name = account.name if isinstance(name, _Missing) else _name(name)
+        picked_name = account.name if isinstance(name, Keep) else _name(name)
         if picked_name is None:
             raise _unsupported("Account lacks a required field.") from None
         fields: dict[str, object] = {
@@ -165,7 +167,7 @@ class AccountUpdate(_Update):
             "modified": account.modified,
             "name": picked_name,
         }
-        if isinstance(currency, _Missing):
+        if isinstance(currency, Keep):
             if account.currency is None:
                 raise _unsupported("Account lacks a required field.") from None
             fields["currency"] = _currency_fields(account.currency, _LACKS)
@@ -175,19 +177,19 @@ class AccountUpdate(_Update):
                 fields["currency"] = _currency_fields(account.currency, _LACKS)
             else:
                 fields["currency"] = {"code": code}
-        picked_type = account.type if isinstance(type, _Missing) else type
+        picked_type = account.type if isinstance(type, Keep) else type
         if picked_type is not None:
-            fields["type"] = picked_type if isinstance(type, _Missing) else _type(type)
+            fields["type"] = picked_type if isinstance(type, Keep) else _type(type)
         picked_balance = (
             account.initial_balance
-            if isinstance(initial_balance, _Missing)
+            if isinstance(initial_balance, Keep)
             else _amount(initial_balance)
         )
         if picked_balance is not None:
             fields["initial_balance"] = _tree(picked_balance)
         if account.limit is not None:
             fields["limit"] = _tree(account.limit)
-        if isinstance(parent, _Missing):
+        if isinstance(parent, Keep):
             read_parent = account.extra.get("parent")
             if read_parent is not None:
                 fields["parent"] = _tree(read_parent)

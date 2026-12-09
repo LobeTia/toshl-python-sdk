@@ -37,9 +37,9 @@ from ._entry_models import (
 from ._entry_writes import (
     EntryCreate,
     EntryCreated,
+    EntryRepeatSpec,
+    EntryTransactionSpec,
     EntryUpdate,
-    RepeatRule,
-    TransferCompanion,
 )
 from ._models import Account, Category, Currency, Tag
 from ._oauth import OAuthCredentials, OAuthToken
@@ -48,8 +48,10 @@ from ._profile import Profile
 from ._rate_limit import RateLimit
 from ._retry import RetryPolicy
 from ._sync import SyncCheckpoint, SyncRun
+from ._write_core import KEEP, Keep, Scope
 
 __all__ = [
+    "KEEP",
     "Account",
     "AccountCreate",
     "AccountCreated",
@@ -73,16 +75,19 @@ __all__ = [
     "EntryCreated",
     "EntryImport",
     "EntryRepeat",
+    "EntryRepeatSpec",
     "EntrySplit",
     "EntryTransaction",
+    "EntryTransactionSpec",
     "EntryUpdate",
+    "Keep",
     "OAuthCredentials",
     "OAuthToken",
     "Page",
     "Profile",
     "RateLimit",
-    "RepeatRule",
     "RetryPolicy",
+    "Scope",
     "Summary",
     "SummaryTotals",
     "SupportedCurrency",
@@ -93,6 +98,5 @@ __all__ = [
     "TagCreated",
     "TagUpdate",
     "ToshlClient",
-    "TransferCompanion",
     "errors",
 ]

@@ -4,11 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-Nothing yet.
-
-## [0.1.0] - Unreleased
-
-First release candidate. Not yet tagged or published to PyPI.
+Nothing is released yet; the first release will be 0.1.0. Every change since the start of the project is listed here.
 
 ### Added
 
@@ -22,10 +18,33 @@ First release candidate. Not yet tagged or published to PyPI.
 - `AsyncToshlClient` with the same API on asyncio, `AsyncSyncRun`, non-blocking retry sleeps and cancellation that always propagates ([#9](docs/contracts/issue-9.md)).
 - Structured errors under `toshl_sdk.errors`, private reprs and no logging.
 - `py.typed`, AGPL-3.0-only license metadata, and offline examples.
+- `errors.TransportError`, the public base of `ConnectionError` and `TimeoutError`, and `toshl_sdk.errors.__all__` ([tech-debt-1](docs/contracts/tech-debt-1.md)).
+- `Scope` (`Literal["one", "tail", "all"]`), and `KEEP` with its type `Keep`, the default of every `from_*` keyword ([tech-debt-1](docs/contracts/tech-debt-1.md)).
+
+### Changed
+
+Breaking changes to code written against main before the first release ([tech-debt-1](docs/contracts/tech-debt-1.md)):
+
+- `RepeatRule` is renamed `EntryRepeatSpec` and `TransferCompanion` is renamed `EntryTransactionSpec`, with no aliases.
+- `WriteResponseError` and `WriteOutcomeUnknown` no longer have `entry_id`; read `resource_id`, which has the same value for entries.
+- `UnsupportedEntryError` now subclasses `UnsupportedResourceError`.
+- Budget `update` takes `scope: Scope`, entry `update` and `delete` take `scope: Scope | None`, and the account, category, tag and budget deletes take `confirm_linked_effects: Literal[True]`. Runtime checks are unchanged; type checkers now reject a plain `str` scope or a `bool` flag.
+- A `Retry-After` date in the obsolete RFC 850 form is treated as invalid: the retry uses backoff and `retry_after` is None.
+- `ToshlClient` rejects an async `on_token_update` callback with TypeError, instead of dropping the refreshed token ([#10 amendment](docs/contracts/issue-10.md)).
 
 ### Migration notes
 
-None: this is the first release.
+- Replace `RepeatRule(...)` with `EntryRepeatSpec(...)` and `TransferCompanion(...)` with `EntryTransactionSpec(...)`; the arguments are the same.
+- Replace `error.entry_id` with `error.resource_id` on `WriteResponseError` and `WriteOutcomeUnknown`.
+- An `except errors.UnsupportedResourceError` clause now also catches `UnsupportedEntryError`; put an `except errors.UnsupportedEntryError` clause first if you handle them differently.
+- A scope held in a `str` variable needs the `Scope` type for type checkers:
 
-[Unreleased]: https://github.com/LobeTia/toshl-python-sdk/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/LobeTia/toshl-python-sdk/releases/tag/v0.1.0
+  ```python
+  # before
+  scope: str = "one"
+  client.entries.update(update, scope=scope)
+  # after
+  from toshl_sdk import Scope
+  scope: Scope = "one"
+  client.entries.update(update, scope=scope)
+  ```

@@ -11,7 +11,7 @@ import builtins
 import datetime
 import inspect
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
-from typing import Any, TypeVar, cast
+from typing import Any, Literal, TypeVar, cast
 
 from ._account_writes import AccountCreate, AccountCreated, AccountUpdate
 from ._async_pagination import _AsyncPaginator
@@ -55,6 +55,7 @@ from ._resources import (
 )
 from ._summary import _Summary, _SummarySpec
 from ._sync import SyncCheckpoint
+from ._write_core import Scope
 
 _Model = TypeVar("_Model")
 _Method = TypeVar("_Method", bound=Callable[..., object])
@@ -200,7 +201,7 @@ class _AsyncAccounts(_AccountsSpec, _AsyncReadResource[Account]):
         return self._update_result(request, response)
 
     @_doc_from(_Accounts.delete)
-    async def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
+    async def delete(self, id: str, *, confirm_linked_effects: Literal[True]) -> None:
         self._delete_check(confirm_linked_effects)
         record = await self._get(id)
         await self._transport.write(self._delete_plan(record, id))
@@ -284,7 +285,7 @@ class _AsyncCategories(_CategoriesSpec, _AsyncReadResource[Category]):
         return self._update_result(request, response)
 
     @_doc_from(_Categories.delete)
-    async def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
+    async def delete(self, id: str, *, confirm_linked_effects: Literal[True]) -> None:
         self._delete_check(confirm_linked_effects)
         record = await self._get(id)
         await self._transport.write(self._delete_plan(record, id))
@@ -372,7 +373,7 @@ class _AsyncTags(_TagsSpec, _AsyncReadResource[Tag]):
         return self._update_result(request, response)
 
     @_doc_from(_Tags.delete)
-    async def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
+    async def delete(self, id: str, *, confirm_linked_effects: Literal[True]) -> None:
         self._delete_check(confirm_linked_effects)
         record = await self._get(id)
         await self._transport.write(self._delete_plan(record, id))
@@ -475,7 +476,7 @@ class _AsyncEntries(_EntriesSpec, _AsyncReadResource[Entry]):
         self,
         request: EntryUpdate,
         *,
-        scope: str | None = None,
+        scope: Scope | None = None,
         delete_after_date: datetime.date | None = None,
         delete_after_count: int | None = None,
     ) -> Entry | None:
@@ -487,7 +488,7 @@ class _AsyncEntries(_EntriesSpec, _AsyncReadResource[Entry]):
         self,
         id: str,
         *,
-        scope: str | None = None,
+        scope: Scope | None = None,
         confirm_linked_effects: bool = False,
     ) -> None:
         checked = self._delete_check(scope, confirm_linked_effects)
@@ -619,12 +620,12 @@ class _AsyncBudgets(_BudgetsSpec, _AsyncReadResource[Budget]):
         )
 
     @_doc_from(_Budgets.update)
-    async def update(self, request: BudgetUpdate, *, scope: str) -> Budget | None:
+    async def update(self, request: BudgetUpdate, *, scope: Scope) -> Budget | None:
         response = await self._transport.write(self._update_plan(request, scope))
         return self._update_result(request, response)
 
     @_doc_from(_Budgets.delete)
-    async def delete(self, id: str, *, confirm_linked_effects: bool) -> None:
+    async def delete(self, id: str, *, confirm_linked_effects: Literal[True]) -> None:
         await self._transport.write(self._delete_plan(id, confirm_linked_effects))
 
     @_twin_call(_Budgets.get, _AsyncReadResource._get)

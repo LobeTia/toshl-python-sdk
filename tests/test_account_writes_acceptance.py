@@ -708,7 +708,7 @@ def assert_create_unusable(steps):
     error = caught.value
     assert error.status_code == steps[0][0]
     assert error.resource_id is None
-    assert error.entry_id is None
+    assert not hasattr(error, "entry_id")
     assert_unchained(error)
     assert len(wire.requests) == 1
     assert sleeps == []
@@ -1039,7 +1039,7 @@ def test_update_unusable_body_carries_the_account_id(content):
     error = caught.value
     assert error.status_code == 200
     assert error.resource_id == AID
-    assert error.entry_id is None
+    assert not hasattr(error, "entry_id")
     assert_unchained(error)
     assert len(wire.requests) == 1
     assert sleeps == []
@@ -1222,7 +1222,7 @@ def test_write_uncertain_outcome_carries_the_account_id(op):
     assert type(error) is errors.WriteOutcomeUnknown
     assert error.method == WRITE_METHOD[op]
     assert error.resource_id == (None if op == "create" else AID)
-    assert error.entry_id is None
+    assert not hasattr(error, "entry_id")
     assert error.transport_error is wire.raised[-1]
     assert_unchained(error)
     assert len(write_requests(op, wire)) == 1

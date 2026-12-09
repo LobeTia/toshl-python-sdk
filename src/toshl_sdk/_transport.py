@@ -87,16 +87,15 @@ class _WritePlan(NamedTuple):
     method: _WriteMethod
     path: str
     content: bytes | None
-    entry_id: str | None = None
     resource_id: str | None = None
     params: dict[str, str] | None = None
 
     @property
-    def marker(self) -> tuple[_WriteMethod, str | None, str | None]:
-        return self.method, self.entry_id, self.resource_id
+    def marker(self) -> tuple[_WriteMethod, str | None]:
+        return self.method, self.resource_id
 
 
-_Marker = tuple[_WriteMethod, str | None, str | None]
+_Marker = tuple[_WriteMethod, str | None]
 
 
 class _Bearer(httpx.Auth):
@@ -167,20 +166,20 @@ def _send_failure(exc: Exception, write: _Marker | None) -> errors.ToshlError | 
             exc, (httpx.ConnectTimeout, httpx.PoolTimeout)
         ):
             return errors.WriteOutcomeUnknown(
-                write[0], write[1], resource_id=write[2], transport_error=exc
+                write[0], resource_id=write[1], transport_error=exc
             )
         return errors.TimeoutError("Toshl request timed out.", transport_error=exc)
     if isinstance(exc, httpx.RequestError):
         if write is not None and not isinstance(exc, httpx.ConnectError):
             return errors.WriteOutcomeUnknown(
-                write[0], write[1], resource_id=write[2], transport_error=exc
+                write[0], resource_id=write[1], transport_error=exc
             )
         return errors.ConnectionError("Toshl request failed.", transport_error=exc)
     if write is None:
         return None
     # Raised while the exchange was under way, so a write may have landed.
     return errors.WriteOutcomeUnknown(
-        write[0], write[1], resource_id=write[2], transport_error=exc
+        write[0], resource_id=write[1], transport_error=exc
     )
 
 

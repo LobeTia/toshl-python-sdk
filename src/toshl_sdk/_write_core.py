@@ -4,17 +4,36 @@ Custom data, IDs and response bodies never appear in a repr, str or exception
 message of anything here.
 """
 
+import enum
 import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import FrozenInstanceError
 from decimal import Decimal
-from typing import Protocol, TypeVar
+from typing import Literal, Protocol, TypeVar
 from urllib.parse import unquote
 
 from . import errors
 from ._json import _decode
 from ._models import Currency
+
+
+class Keep(enum.Enum):
+    """Type of ``KEEP``, the default of every ``from_*`` keyword.
+
+    ``KEEP`` means "keep the value that was read". Wrappers around
+    ``EntryUpdate.from_entry`` and the other ``from_*`` builders can take
+    ``str | None | Keep = KEEP`` and pass it through unchanged.
+    """
+
+    KEEP = enum.auto()
+
+
+KEEP = Keep.KEEP
+"""Keep the read value: the default of every ``from_*`` keyword."""
+
+Scope = Literal["one", "tail", "all"]
+"""Which iterations of a repeating entry or budget a write affects."""
 
 _LOCATION_SEGMENT = re.compile(r"[A-Za-z0-9._~!$&'()*+,;=:@%-]+")
 _JSON_SPACE = b" \t\r\n"
@@ -237,19 +256,11 @@ def _updated(
     id: str,
     content: bytes,
     parse: Callable[[object], _Record],
-    *,
-    entry: bool = False,
 ) -> _Record | None:
-    """The updated record, or None for an empty body.
-
-    ``entry`` keeps the #8 error shape for entries: ``entry_id`` is set as well
-    as ``resource_id``.
-    """
+    """The updated record, or None for an empty body."""
     if _blank(content):
         return None
     record = _response_record(content, parse)
     if record is None or record.id != id:
-        if entry:
-            raise errors.WriteResponseError(status, id) from None
         raise errors.WriteResponseError(status, resource_id=id) from None
     return record

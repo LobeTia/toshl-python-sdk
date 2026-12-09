@@ -2,12 +2,46 @@
 
 from typing import Literal
 
+__all__ = [
+    "AuthenticationError",
+    "CheckpointError",
+    "ConflictError",
+    "ConnectionError",
+    "HTTPError",
+    "InvalidGrantError",
+    "NotFoundError",
+    "PaginationError",
+    "PermissionDeniedError",
+    "RateLimitError",
+    "ResponseDecodeError",
+    "ServerError",
+    "TimeoutError",
+    "TokenRefreshError",
+    "ToshlError",
+    "TransportError",
+    "UnsupportedEntryError",
+    "UnsupportedResourceError",
+    "ValidationError",
+    "WriteOutcomeUnknown",
+    "WriteResponseError",
+]
+
 
 class ToshlError(Exception):
     """Base class for Toshl SDK failures."""
 
 
-class _TransportFailure(ToshlError):
+class TransportError(ToshlError):
+    """The request failed in the HTTP transport, before any response arrived.
+
+    Base of ``ConnectionError`` and ``TimeoutError``. ``transport_error``
+    holds the underlying HTTPX exception for explicit inspection (None if
+    constructed without one). Its ``request`` carries the Authorization
+    header, so never log it wholesale. On a write, these errors mean the
+    request was never sent; an ambiguous outcome raises
+    ``WriteOutcomeUnknown`` instead, which is not a ``TransportError``.
+    """
+
     def __init__(
         self, message: str, *, transport_error: Exception | None = None
     ) -> None:
@@ -15,7 +49,7 @@ class _TransportFailure(ToshlError):
         super().__init__(message)
 
 
-class ConnectionError(_TransportFailure):
+class ConnectionError(TransportError):
     """The HTTP transport failed.
 
     ``transport_error`` holds the underlying HTTPX exception for explicit
@@ -25,7 +59,7 @@ class ConnectionError(_TransportFailure):
     """
 
 
-class TimeoutError(_TransportFailure):
+class TimeoutError(TransportError):
     """An HTTP operation timed out.
 
     ``transport_error`` holds the underlying HTTPX exception for explicit
@@ -77,21 +111,14 @@ class WriteResponseError(ResponseDecodeError):
     """A write succeeded (2xx) but its response was unusable.
 
     The change was applied; only the response or its ``Location`` could not be
-    used. ``status_code`` is the HTTP status and ``entry_id`` the entry ID when
-    it is verified, otherwise None. The message is fixed text and never
-    contains response data.
+    used. ``status_code`` is the HTTP status and ``resource_id`` the written
+    record's ID when it is verified, otherwise None. The message is fixed text
+    and never contains response data.
     """
 
-    def __init__(
-        self,
-        status_code: int,
-        entry_id: str | None = None,
-        *,
-        resource_id: str | None = None,
-    ) -> None:
+    def __init__(self, status_code: int, *, resource_id: str | None = None) -> None:
         self.status_code = status_code
-        self.entry_id = entry_id
-        self.resource_id: str | None = entry_id if resource_id is None else resource_id
+        self.resource_id = resource_id
         super().__init__("Toshl write was applied but its response was unusable.")
 
 
@@ -99,37 +126,37 @@ class UnsupportedResourceError(ToshlError):
     """A resource cannot be updated or deleted safely; no write was sent."""
 
 
-class UnsupportedEntryError(ToshlError):
+class UnsupportedEntryError(UnsupportedResourceError):
     """The entry cannot be updated or deleted safely by this SDK.
 
-    Raised before any write request is sent, for example for repeats,
-    transfers, deleted entries and entries with unknown fields. The message is
-    fixed text and never contains entry data.
+    Raised before any write request is sent, for example for deleted entries,
+    entries without ``modified``, entries with unknown fields, a repeating
+    entry without a scope, or a transfer delete without
+    ``confirm_linked_effects=True``. The message is fixed text and never
+    contains entry data.
     """
 
 
 class WriteOutcomeUnknown(ToshlError):
     """A write request may or may not have been applied.
 
-    ``method`` is ``"POST"``, ``"PUT"`` or ``"DELETE"``, ``entry_id`` the entry
-    ID (None for create) and ``transport_error`` the underlying HTTPX or OS
-    exception, which is not chained. Its ``request`` carries the Authorization
-    header, so never log it wholesale. The write is never retried: re-read the
-    entry before acting. This is deliberately not a ``ConnectionError`` or
+    ``method`` is ``"POST"``, ``"PUT"`` or ``"DELETE"``, ``resource_id`` the
+    written record's ID (None for create) and ``transport_error`` the
+    underlying HTTPX or OS exception, which is not chained. Its ``request``
+    carries the Authorization header, so never log it wholesale. The write is
+    never retried: re-read the record before acting. This is deliberately not a ``ConnectionError`` or
     ``TimeoutError``, so read-retry handlers cannot swallow it.
     """
 
     def __init__(
         self,
         method: Literal["POST", "PUT", "DELETE"],
-        entry_id: str | None,
         *,
         transport_error: Exception,
         resource_id: str | None = None,
     ) -> None:
         self.method = method
-        self.entry_id = entry_id
-        self.resource_id: str | None = entry_id if resource_id is None else resource_id
+        self.resource_id = resource_id
         self.transport_error = transport_error
         super().__init__("Toshl write outcome is unknown; re-read before acting.")
 

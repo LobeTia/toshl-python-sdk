@@ -5,10 +5,9 @@ from dataclasses import dataclass
 from typing import Self
 
 from . import errors
-from ._entry_writes import _KEEP, _Missing
 from ._models import Category, Tag
 from ._params import _segment
-from ._write_core import _body, _custom, _tree, _Update
+from ._write_core import KEEP, Keep, _body, _custom, _tree, _Update
 
 
 def _name(value: object) -> str:
@@ -117,9 +116,9 @@ class _CategoryTagUpdate(_Update):
     def _from_read(
         cls,
         record: Category | Tag,
-        name: str | None | _Missing,
-        type: str | None | _Missing,
-        category: str | None | _Missing = _KEEP,
+        name: str | None | Keep,
+        type: str | None | Keep,
+        category: str | None | Keep = KEEP,
     ) -> Self:
         _segment(record.id)
         _eligible(record)
@@ -134,20 +133,18 @@ class _CategoryTagUpdate(_Update):
             ) from None
         if name is None or type is None:
             raise ValueError("Required fields must not be None.")
-        picked_name = record.name if isinstance(name, _Missing) else _name(name)
+        picked_name = record.name if isinstance(name, Keep) else _name(name)
         if picked_name is None:
             raise errors.UnsupportedResourceError("Resource lacks name.") from None
         fields: dict[str, object] = {
             "id": record.id,
             "modified": record.modified,
             "name": picked_name,
-            "type": record.type if isinstance(type, _Missing) else _type(type),
+            "type": record.type if isinstance(type, Keep) else _type(type),
         }
         if isinstance(record, Tag):
             picked_category = (
-                record.category
-                if isinstance(category, _Missing)
-                else _category(category)
+                record.category if isinstance(category, Keep) else _category(category)
             )
             if picked_category is not None:
                 fields["category"] = picked_category
@@ -171,8 +168,8 @@ class CategoryUpdate(_CategoryTagUpdate):
         cls,
         category: Category,
         *,
-        name: str | None | _Missing = _KEEP,
-        type: str | None | _Missing = _KEEP,
+        name: str | None | Keep = KEEP,
+        type: str | None | Keep = KEEP,
     ) -> Self:
         """Keep omitted fields verbatim; refuse unsupported read snapshots."""
         if not isinstance(category, Category):
@@ -190,9 +187,9 @@ class TagUpdate(_CategoryTagUpdate):
         cls,
         tag: Tag,
         *,
-        name: str | None | _Missing = _KEEP,
-        type: str | None | _Missing = _KEEP,
-        category: str | None | _Missing = _KEEP,
+        name: str | None | Keep = KEEP,
+        type: str | None | Keep = KEEP,
+        category: str | None | Keep = KEEP,
     ) -> Self:
         """Keep omitted fields verbatim; None clears the category link."""
         if not isinstance(tag, Tag):

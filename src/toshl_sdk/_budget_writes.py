@@ -9,9 +9,11 @@ from typing import Self
 
 from ._budget_models import Budget, BudgetRecurrence
 from ._category_tag_writes import _name
-from ._entry_writes import _KEEP, _amount, _code, _day, _Missing, _tags
+from ._entry_writes import _amount, _code, _day, _tags
 from ._params import _segment
 from ._write_core import (
+    KEEP,
+    Keep,
     _body,
     _currency_fields,
     _custom,
@@ -262,21 +264,21 @@ class BudgetUpdate(_Update):
         cls,
         budget: Budget,
         *,
-        name: str | None | _Missing = _KEEP,
-        limit: Decimal | int | None | _Missing = _KEEP,
-        currency: str | None | _Missing = _KEEP,
-        type: str | None | _Missing = _KEEP,
-        percent: Decimal | int | None | _Missing = _KEEP,
-        delta: Decimal | int | None | _Missing = _KEEP,
-        rollover: bool | None | _Missing = _KEEP,
-        rollover_override: bool | None | _Missing = _KEEP,
-        rollover_amount: Decimal | int | None | _Missing = _KEEP,
-        tags: Sequence[str] | None | _Missing = _KEEP,
-        categories: Sequence[str] | None | _Missing = _KEEP,
-        accounts: Sequence[str] | None | _Missing = _KEEP,
-        exclude_tags: Sequence[str] | None | _Missing = _KEEP,
-        exclude_categories: Sequence[str] | None | _Missing = _KEEP,
-        exclude_accounts: Sequence[str] | None | _Missing = _KEEP,
+        name: str | None | Keep = KEEP,
+        limit: Decimal | int | None | Keep = KEEP,
+        currency: str | None | Keep = KEEP,
+        type: str | None | Keep = KEEP,
+        percent: Decimal | int | None | Keep = KEEP,
+        delta: Decimal | int | None | Keep = KEEP,
+        rollover: bool | None | Keep = KEEP,
+        rollover_override: bool | None | Keep = KEEP,
+        rollover_amount: Decimal | int | None | Keep = KEEP,
+        tags: Sequence[str] | None | Keep = KEEP,
+        categories: Sequence[str] | None | Keep = KEEP,
+        accounts: Sequence[str] | None | Keep = KEEP,
+        exclude_tags: Sequence[str] | None | Keep = KEEP,
+        exclude_categories: Sequence[str] | None | Keep = KEEP,
+        exclude_accounts: Sequence[str] | None | Keep = KEEP,
     ) -> Self:
         """Build an update from a freshly read ``budget``.
 
@@ -304,14 +306,14 @@ class BudgetUpdate(_Update):
             raise _unsupported("Budget has fields this SDK cannot send.") from None
         if name is None or limit is None or currency is None or type is None:
             raise ValueError("Required fields must not be None.")
-        picked_name = budget.name if isinstance(name, _Missing) else _name(name)
-        picked_type = budget.type if isinstance(type, _Missing) else _type(type)
+        picked_name = budget.name if isinstance(name, Keep) else _name(name)
+        picked_type = budget.type if isinstance(type, Keep) else _type(type)
         assert picked_type is not None
         fields: dict[str, object] = {"id": budget.id, "modified": budget.modified}
         if picked_name is None:
             raise _unsupported("Budget lacks a required field.") from None
         fields["name"] = picked_name
-        if isinstance(limit, _Missing):
+        if isinstance(limit, Keep):
             if budget.limit is None:
                 raise _unsupported("Budget lacks a required field.") from None
             fields["limit"] = _tree(budget.limit)
@@ -320,7 +322,7 @@ class BudgetUpdate(_Update):
                 raise ValueError("Limit can change only on a regular budget.")
             fields["limit"] = _amount(limit)
         changed = False
-        if isinstance(currency, _Missing):
+        if isinstance(currency, Keep):
             if budget.currency is None or not isinstance(budget.currency.code, str):
                 raise _unsupported("Budget lacks a required field.") from None
             fields["currency"] = _currency_fields(budget.currency, None)
@@ -334,14 +336,14 @@ class BudgetUpdate(_Update):
         fields["type"] = picked_type
         picked_percent = (
             budget.percent
-            if isinstance(percent, _Missing)
+            if isinstance(percent, Keep)
             else None
             if percent is None
             else _percent(percent)
         )
         picked_delta = (
             budget.delta
-            if isinstance(delta, _Missing)
+            if isinstance(delta, Keep)
             else None
             if delta is None
             else _number(delta)
@@ -356,10 +358,10 @@ class BudgetUpdate(_Update):
             ("rollover", rollover),
             ("rollover_override", rollover_override),
         ):
-            flag = getattr(budget, key) if isinstance(change, _Missing) else change
+            flag = getattr(budget, key) if isinstance(change, Keep) else change
             if flag is not None:
                 fields[key] = _boolean(flag)
-        if isinstance(rollover_amount, _Missing):
+        if isinstance(rollover_amount, Keep):
             if budget.rollover_amount is not None:
                 fields["rollover_amount"] = _tree(budget.rollover_amount)
         elif rollover_amount is not None:
@@ -374,7 +376,7 @@ class BudgetUpdate(_Update):
         }
         for attribute, wire in _FILTERS:
             choice = changes[attribute]
-            if isinstance(choice, _Missing):
+            if isinstance(choice, Keep):
                 read = getattr(budget, attribute)
                 if read is not None:
                     fields[wire] = _tree(list(read))

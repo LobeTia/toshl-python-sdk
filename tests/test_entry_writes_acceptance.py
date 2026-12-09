@@ -1067,7 +1067,7 @@ def unusable_create(steps, entry_ids=(None,)):
     assert type(error) is errors.WriteResponseError
     assert isinstance(error, errors.ResponseDecodeError)
     assert error.status_code == steps[0][0]
-    assert error.entry_id in entry_ids
+    assert error.resource_id in entry_ids
     assert_unchained(error)
     assert len(wire.requests) == 1
     assert all(stream.closed for stream in wire.streams)
@@ -1110,13 +1110,13 @@ HOSTILE_LOCATIONS = [
 @pytest.mark.parametrize("location", HOSTILE_LOCATIONS)
 def test_create_hostile_location_without_body_is_unusable(location):
     error = unusable_create([reply(b"", 201, [("Location", location)])])
-    assert error.entry_id is None
+    assert error.resource_id is None
 
 
 @pytest.mark.parametrize("location", HOSTILE_LOCATIONS)
 def test_create_hostile_location_with_usable_body_is_unusable(location):
     error = unusable_create([reply(CREATED_BODY, 201, [("Location", location)])])
-    assert error.entry_id is None
+    assert error.resource_id is None
 
 
 @pytest.mark.parametrize("content", [b" ", b"\r\n", b" \t\r\n "])
@@ -1134,7 +1134,7 @@ def test_create_whitespace_body_without_location_is_unusable():
 @pytest.mark.parametrize("status", [200, 201, 202, 204])
 def test_create_without_location_or_body_is_unusable(status):
     error = unusable_create([reply(b"", status)])
-    assert error.entry_id is None
+    assert error.resource_id is None
 
 
 def test_create_location_and_body_mismatch_is_unusable():
@@ -1176,7 +1176,7 @@ def test_create_unusable_body_with_location(content):
 @pytest.mark.parametrize("content", UNUSABLE_BODIES, ids=range(len(UNUSABLE_BODIES)))
 def test_create_unusable_body_without_location(content):
     error = unusable_create([reply(content, 201)])
-    assert error.entry_id is None
+    assert error.resource_id is None
 
 
 def test_create_never_follows_location():
@@ -1726,7 +1726,7 @@ def test_update_unusable_body(content):
     assert sleeps == []
     assert type(caught.value) is errors.WriteResponseError
     assert caught.value.status_code == 200
-    assert caught.value.entry_id == ENTRY_ID
+    assert caught.value.resource_id == ENTRY_ID
     assert_unchained(caught.value)
     assert len(wire.requests) == 1
     assert all(stream.closed for stream in wire.streams)
@@ -2062,7 +2062,7 @@ def assert_outcome_unknown(error, kind, transport_error):
     assert not isinstance(error, (errors.ConnectionError, errors.TimeoutError))
     assert not isinstance(error, (builtins.ConnectionError, builtins.TimeoutError))
     assert error.method == WRITE_METHOD[kind]
-    assert error.entry_id == (None if kind == "create" else ENTRY_ID)
+    assert error.resource_id == (None if kind == "create" else ENTRY_ID)
     assert error.transport_error is transport_error
     assert_unchained(error)
     assert SECRET not in texts(error)
@@ -2112,7 +2112,7 @@ def test_write_failure_while_reading_the_response_is_outcome_unknown(
     error = caught.value
     assert type(error) is errors.WriteOutcomeUnknown
     assert error.method == WRITE_METHOD[kind]
-    assert error.entry_id == (None if kind == "create" else ENTRY_ID)
+    assert error.resource_id == (None if kind == "create" else ENTRY_ID)
     assert isinstance(error.transport_error, exc_type)
     assert_unchained(error)
     assert len(write_requests(kind, wire)) == 1

@@ -193,8 +193,6 @@ def consume(client: ToshlClient, day: date, entry_create: EntryCreate,
     assert_type(http_error.status_code, int)
     assert_type(http_error.retry_after, float | None)
     assert_type(unknown.resource_id, str | None)
-    assert_type(unknown.entry_id, str | None)
-    assert_type(response_error.entry_id, str | None)
     assert_type(response_error.resource_id, str | None)
 """
 

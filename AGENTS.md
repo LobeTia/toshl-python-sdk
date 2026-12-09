@@ -6,7 +6,7 @@ Build an unofficial, typed Python SDK for Toshl Finance. Read README.md (the use
 
 ## Contracts
 
-Each issue's acceptance contract lives in docs/contracts/. Read every contract before contributing: later contracts build on earlier ones, and all of them stay in force unless a later contract explicitly replaces a rule.
+Each issue's acceptance contract lives in docs/contracts/. Read every contract before contributing: later contracts build on earlier ones, and all of them stay in force unless a later contract explicitly replaces a rule. A contract's own line such as "M1a to #26 stay in force" names what it builds on; it never ends a contract it leaves out. Handoff reports (tests/ACCEPTANCE-*.md) were removed once their issues closed; they stay readable in git history (`git log --diff-filter=D -- "tests/ACCEPTANCE-*"`).
 
 - [M1a: package and profile read](docs/contracts/m1a.md)
 - [Issue #2: bounded read retries and rate-limit metadata](docs/contracts/issue-2.md)
@@ -23,6 +23,7 @@ Each issue's acceptance contract lives in docs/contracts/. Read every contract b
 - [Issue #10: OAuth bearer tokens and refresh](docs/contracts/issue-10.md)
 - [Issue #9: asynchronous client](docs/contracts/issue-9.md)
 - [Issue #32: public type completeness](docs/contracts/issue-32.md)
+- [Tech debt 1: public API cleanup before the first release](docs/contracts/tech-debt-1.md)
 
 Only QA/PM edits AGENTS.md, CLAUDE.md and docs/contracts/. Every other role treats them as read-only.
 
@@ -48,7 +49,7 @@ One issue, one branch, one PR.
 7. **Implement.** The implementation author pushes commits on top of T.
 8. **Accept.** QA/PM checks that `git diff T <head> -- tests .github AGENTS.md CLAUDE.md docs/contracts` is empty and records "tests unchanged since T" (with the commit) in the PR, runs scripts/validate.sh, marks the PR ready, merges it once the required checks pass and closes the issue with the baseline and PR. CI runs the head's own tests; the freeze is this recorded check, not a pinned file.
 
-README and other user documentation are not updated per issue; QA/PM refreshes them at the end of the implementation loop.
+README and other user documentation are not updated per issue; QA/PM refreshes them at the end of the implementation loop. CHANGELOG.md is QA/PM-owned too: a public change gets its "Unreleased" line by the time its PR merges, written or approved by QA/PM.
 
 ## Pre-release mode (until the first release)
 

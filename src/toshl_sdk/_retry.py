@@ -33,15 +33,13 @@ _MONTHS = {
     )
 }
 _DAY = r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
-_LONG_DAY = r"(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
 _MONTH = r"(?P<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
 _TIME = r"(?P<hour>[0-9]{2}):(?P<minute>[0-9]{2}):(?P<second>[0-9]{2})"
-# The three HTTP-date formats of RFC 9110 section 5.6.7, matched exactly.
+# Two of the three HTTP-date formats of RFC 9110 section 5.6.7, matched
+# exactly. The obsolete RFC 850 form (two-digit year) is treated as invalid
+# (tech-debt-1): no contract sets a century rule, and servers send IMF-fixdate.
 _IMF_FIXDATE = re.compile(
     rf"{_DAY}, (?P<day>[0-9]{{2}}) {_MONTH} (?P<year>[0-9]{{4}}) {_TIME} GMT"
-)
-_RFC850_DATE = re.compile(
-    rf"{_LONG_DAY}, (?P<day>[0-9]{{2}})-{_MONTH}-(?P<year>[0-9]{{2}}) {_TIME} GMT"
 )
 _ASCTIME_DATE = re.compile(
     rf"{_DAY} {_MONTH} (?P<day>[ 0-9][0-9]) {_TIME} (?P<year>[0-9]{{4}})"
@@ -118,22 +116,12 @@ def _parse_non_negative_int(value: str) -> int | None:
         return None
 
 
-def _parse_http_date(text: str, now: float) -> float | None:
+def _parse_http_date(text: str) -> float | None:
     """Return the epoch seconds of an RFC 9110 HTTP-date, or None."""
-    match = (
-        _IMF_FIXDATE.fullmatch(text)
-        or _RFC850_DATE.fullmatch(text)
-        or _ASCTIME_DATE.fullmatch(text)
-    )
+    match = _IMF_FIXDATE.fullmatch(text) or _ASCTIME_DATE.fullmatch(text)
     if match is None:
         return None
     year = int(match["year"])
-    if len(match["year"]) == 2:
-        # RFC 9110: a two-digit year more than 50 years ahead is in the past.
-        current = time.gmtime(now).tm_year
-        year += current - current % 100
-        if year > current + 50:
-            year -= 100
     month = _MONTHS[match["month"]]
     day = int(match["day"])
     hour, minute, second = (int(match[key]) for key in ("hour", "minute", "second"))
@@ -160,7 +148,7 @@ def _parse_retry_after(value: str | None, clock: Callable[[], float]) -> float |
     if not text.isascii():
         return None
     now = float(clock())
-    moment = _parse_http_date(text, now)
+    moment = _parse_http_date(text)
     if moment is None:
         return None
     return max(0.0, moment - now)

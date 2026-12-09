@@ -1334,7 +1334,7 @@ def assert_update_unusable(error, status):
     assert type(error) is errors.WriteResponseError
     assert error.status_code == status
     assert error.resource_id == BID
-    assert error.entry_id is None
+    assert not hasattr(error, "entry_id")
     assert_unchained(error)
 
 
@@ -1419,7 +1419,7 @@ def unusable_create(steps):
     assert type(error) is errors.WriteResponseError
     assert error.status_code == steps[0][0]
     assert error.resource_id is None
-    assert error.entry_id is None
+    assert not hasattr(error, "entry_id")
     assert_unchained(error)
     assert len(wire.requests) == 1
     assert sleeps == []
@@ -1631,7 +1631,7 @@ def test_other_transport_failures_are_outcome_unknown(op, exc_type):
     assert not isinstance(error, (builtins.ConnectionError, builtins.TimeoutError))
     assert error.method == WRITE_METHOD[op]
     assert error.resource_id == (None if op == "create" else BID)
-    assert error.entry_id is None
+    assert not hasattr(error, "entry_id")
     assert error.transport_error is wire.raised[-1]
     assert_unchained(error)
     assert SECRET not in texts(error)

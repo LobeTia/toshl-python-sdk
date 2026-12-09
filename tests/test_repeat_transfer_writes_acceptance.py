@@ -187,13 +187,13 @@ def sent_update(entry, *, status=204, content=b"", **kwargs):
 def rule(**overrides):
     fields = {"start": DAY, "frequency": "monthly", "interval": 1}
     fields.update(overrides)
-    return sdk.RepeatRule(**fields)
+    return sdk.EntryRepeatSpec(**fields)
 
 
 def companion(**overrides):
     fields = {"account": "acc-2", "currency": "USD"}
     fields.update(overrides)
-    return sdk.TransferCompanion(**fields)
+    return sdk.EntryTransactionSpec(**fields)
 
 
 def create_request(**overrides):
@@ -229,7 +229,7 @@ def refused(call):
 
 
 def test_new_names_are_exported():
-    for name in ["RepeatRule", "TransferCompanion"]:
+    for name in ["EntryRepeatSpec", "EntryTransactionSpec"]:
         assert isinstance(getattr(sdk, name), type)
         assert name in sdk.__all__
 
@@ -238,7 +238,7 @@ def test_signatures():
     create = inspect.signature(sdk.EntryCreate).parameters
     for name in ["repeat", "transaction"]:
         assert (create[name].kind, create[name].default) == (KEYWORD, None)
-    rule_params = inspect.signature(sdk.RepeatRule).parameters
+    rule_params = inspect.signature(sdk.EntryRepeatSpec).parameters
     assert {name: p.default for name, p in rule_params.items()} == {
         "start": EMPTY,
         "frequency": EMPTY,
@@ -249,7 +249,7 @@ def test_signatures():
         "bymonthday": None,
         "bysetpos": None,
     }
-    companion_params = inspect.signature(sdk.TransferCompanion).parameters
+    companion_params = inspect.signature(sdk.EntryTransactionSpec).parameters
     assert {name: p.default for name, p in companion_params.items()} == {
         "account": EMPTY,
         "currency": EMPTY,
@@ -761,7 +761,7 @@ def test_repeating_update_errors_follow_8_once_without_sleep(steps, exception):
     assert sleeps == []
     if exception is errors.WriteOutcomeUnknown:
         assert caught.value.method == "PUT"
-        assert caught.value.entry_id == ENTRY_ID
+        assert caught.value.resource_id == ENTRY_ID
 
 
 # Delete
@@ -892,7 +892,7 @@ def test_repeating_delete_error_is_sent_once_without_sleep():
 
 def test_rules_and_scopes_are_private(caplog, capsys, recwarn):
     caplog.set_level(logging.DEBUG)
-    marked_rule = sdk.RepeatRule(
+    marked_rule = sdk.EntryRepeatSpec(
         start=datetime.date(1987, 3, 14),
         frequency="monthly",
         interval=97,
@@ -901,7 +901,7 @@ def test_rules_and_scopes_are_private(caplog, capsys, recwarn):
         bymonthday="bymonthday-marker28",
         bysetpos="bysetpos-marker28",
     )
-    marked_companion = sdk.TransferCompanion(
+    marked_companion = sdk.EntryTransactionSpec(
         account="acc-marker28", currency="MRKCUR", rate=Decimal("9265.358")
     )
     marked = create_request(
