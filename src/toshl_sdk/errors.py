@@ -2,12 +2,46 @@
 
 from typing import Literal
 
+__all__ = [
+    "AuthenticationError",
+    "CheckpointError",
+    "ConflictError",
+    "ConnectionError",
+    "HTTPError",
+    "InvalidGrantError",
+    "NotFoundError",
+    "PaginationError",
+    "PermissionDeniedError",
+    "RateLimitError",
+    "ResponseDecodeError",
+    "ServerError",
+    "TimeoutError",
+    "TokenRefreshError",
+    "ToshlError",
+    "TransportError",
+    "UnsupportedEntryError",
+    "UnsupportedResourceError",
+    "ValidationError",
+    "WriteOutcomeUnknown",
+    "WriteResponseError",
+]
+
 
 class ToshlError(Exception):
     """Base class for Toshl SDK failures."""
 
 
-class _TransportFailure(ToshlError):
+class TransportError(ToshlError):
+    """The request failed in the HTTP transport, before any response arrived.
+
+    Base of ``ConnectionError`` and ``TimeoutError``. ``transport_error``
+    holds the underlying HTTPX exception for explicit inspection (None if
+    constructed without one). Its ``request`` carries the Authorization
+    header, so never log it wholesale. On a write, these errors mean the
+    request was never sent; an ambiguous outcome raises
+    ``WriteOutcomeUnknown`` instead, which is not a ``TransportError``.
+    """
+
     def __init__(
         self, message: str, *, transport_error: Exception | None = None
     ) -> None:
@@ -15,7 +49,7 @@ class _TransportFailure(ToshlError):
         super().__init__(message)
 
 
-class ConnectionError(_TransportFailure):
+class ConnectionError(TransportError):
     """The HTTP transport failed.
 
     ``transport_error`` holds the underlying HTTPX exception for explicit
@@ -25,7 +59,7 @@ class ConnectionError(_TransportFailure):
     """
 
 
-class TimeoutError(_TransportFailure):
+class TimeoutError(TransportError):
     """An HTTP operation timed out.
 
     ``transport_error`` holds the underlying HTTPX exception for explicit
