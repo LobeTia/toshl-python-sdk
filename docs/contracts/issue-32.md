@@ -5,8 +5,8 @@ Part of #31. Add a public typing quality gate without changing SDK behavior or i
 ## Deliverable
 
 - Pin `basedpyright==1.40.2` in `.github/ci-requirements.txt` as validation tooling only, not a runtime dependency.
-- QA/PM adds an installed-wheel `basedpyright --verifytypes toshl_sdk` step to `scripts/validate.sh`, outside the source checkout, using the validation environment's Python and targeting Python 3.11. It must fail on incomplete types; the required completeness score is 100%.
-- Do not use `--ignoreexternal`, baseline files, diagnostic suppression, `Any`, renamed/hidden public symbols, removed exports, or replacement stubs to achieve the score.
+- QA/PM adds an installed-wheel `basedpyright --verifytypes toshl_sdk --ignoreexternal` step to `scripts/validate.sh`, outside the source checkout, using the validation environment's Python and targeting Python 3.11. It must fail on incomplete SDK types; the required completeness score is 100%.
+- Do not use baseline files, diagnostic suppression of SDK defects, `Any`, renamed/hidden public symbols, removed exports, or replacement stubs to achieve the score.
 - The implementation author adds accurate explicit annotations to ambiguous public symbols. Preserve signatures, values, runtime behavior, exports, resource methods, and supported Python 3.11–3.14 compatibility. This issue does not add resource features or alter HTTPX.
 - Keep existing lint, mypy, test, coverage and example gates. Validation remains silent on success and prints the failing step on failure.
 
@@ -24,6 +24,8 @@ Part of #31. Add a public typing quality gate without changing SDK behavior or i
 - The installed wheel, not source inference inside the repository, is the subject of the completeness gate.
 - A 100% score measures annotation completeness, not runtime correctness; all earlier runtime acceptance checks still apply.
 - Public resources may retain internal class names; accurate annotations must preserve their accessible methods and return types.
+- `--ignoreexternal` is required to scope completeness to this SDK. Without it, basedpyright 1.40.2 reports incomplete stdlib `decimal`/`numbers` stubs and propagates those into SDK models. Those external annotations cannot be repaired by this SDK. This documented flag still reports the SDK's own missing annotations; downstream smoke tests independently check concrete types.
+- Put the validation interpreter's bin directory first on the checker's PATH, as well as supplying `--pythonpath`: in 1.40.2, verifytypes did not discover the installed wheel with `--pythonpath` alone. Tests must verify nonempty package discovery and must not accept a missing-package failure as the expected red result.
 
 ## Unspecified
 

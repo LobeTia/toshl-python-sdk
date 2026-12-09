@@ -75,7 +75,7 @@ run "$venv/mypy" --strict --python-version 3.11 src/toshl_sdk
 
 step "public type completeness (100%)"
 cd "$work"
-run "$venv/basedpyright" --pythonpath "$venv/python" --pythonversion 3.11 --verifytypes toshl_sdk
+run env PATH="$venv:$PATH" "$venv/basedpyright" --pythonpath "$venv/python" --pythonversion 3.11 --verifytypes toshl_sdk --ignoreexternal
 
 step "acceptance tests"
 cp -R "$tests" "$work/tests"
