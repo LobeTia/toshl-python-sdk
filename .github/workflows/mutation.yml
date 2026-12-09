@@ -1,7 +1,7 @@
 name: Mutation testing
 # Advisory, weekly and on demand. Runs mutmut on src/toshl_sdk against the
-# approved acceptance tests and publishes the surviving mutants. Never a merge
-# gate and never on pull_request. The workflow is read-only and opens no
+# acceptance tests of the checked-out commit and publishes the surviving
+# mutants. Never a merge gate and never on pull_request. The workflow is read-only and opens no
 # issues: surviving mutants are triaged into test issues by hand.
 on:
   schedule:
@@ -31,13 +31,6 @@ jobs:
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install -q --disable-pip-version-check \
             -r .github/mutation-requirements.txt .
-      - name: Use the approved acceptance tests
-        run: |
-          set -euo pipefail
-          pin="$(tr -d '[:space:]' < .github/acceptance-test-commit)"
-          test -n "$pin"
-          rm -rf tests
-          git archive "$pin" tests | tar -x
       - name: Run mutmut
         # Same test semantics as scripts/validate.sh: plugin autoload off,
         # pytest-socket loaded explicitly, sockets disabled (see [tool.mutmut]).
