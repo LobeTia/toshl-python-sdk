@@ -15,14 +15,8 @@ from ._entry_writes import (
     _scope,
 )
 from ._pagination import Page
-from ._resources import (
-    _put,
-    _query,
-    _ReadBase,
-    _ReadResource,
-    _sequence,
-    _text,
-)
+from ._params import _put, _query, _sequence, _text
+from ._resources import _ReadBase, _ReadResource
 from ._sync import SyncCheckpoint, SyncRun
 from ._transport import _Transport, _WritePlan, _Written
 

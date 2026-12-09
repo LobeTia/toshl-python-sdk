@@ -12,7 +12,7 @@ from ._budget_models import Budget, BudgetRecurrence
 from ._category_tag_writes import _name
 from ._entry_writes import _KEEP, _amount, _code, _day, _Missing, _tags
 from ._models import Currency
-from ._resources import _segment
+from ._params import _segment
 from ._write_core import _body, _custom, _tree, _Update
 
 _TYPES = ("regular", "delta", "percent")

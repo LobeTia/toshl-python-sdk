@@ -16,7 +16,7 @@ from . import errors
 from ._entry_models import Entry, EntryRepeat, EntryTransaction, _parse_entry
 from ._json import _decode
 from ._models import Currency
-from ._resources import _segment, _sequence
+from ._params import _segment, _sequence
 from ._write_core import _blank, _body, _custom, _location_id, _tree, _usable_id
 
 _LIMIT = Decimal(10**15)

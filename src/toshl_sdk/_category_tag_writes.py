@@ -7,7 +7,7 @@ from typing import Self
 from . import errors
 from ._entry_writes import _KEEP, _Missing
 from ._models import Category, Tag
-from ._resources import _segment
+from ._params import _segment
 from ._write_core import _body, _custom, _tree, _Update
 
 
