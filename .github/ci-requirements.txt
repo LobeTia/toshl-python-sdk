@@ -2,6 +2,7 @@
 # unchanged branch. Bump deliberately on a qa/ branch. HTTPX is not listed: it
 # comes from the built wheel's own dependency range.
 
+basedpyright==1.40.2
 build==1.6.1
 coverage==7.18.0
 mypy==2.4.1

@@ -73,6 +73,10 @@ run "$venv/ruff" check --isolated --target-version py311 src
 run "$venv/ruff" format --check --isolated --target-version py311 src
 run "$venv/mypy" --strict --python-version 3.11 src/toshl_sdk
 
+step "public type completeness (100%)"
+cd "$work"
+run "$venv/basedpyright" --pythonpath "$venv/python" --pythonversion 3.11 --verifytypes toshl_sdk
+
 step "acceptance tests"
 cp -R "$tests" "$work/tests"
 cd "$work"
