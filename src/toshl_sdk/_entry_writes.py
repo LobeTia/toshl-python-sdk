@@ -449,9 +449,9 @@ def _blank(content: bytes) -> bool:
     return not content.strip(_JSON_SPACE)
 
 
-def _location_id(location: str) -> str | None:
-    """ID from a ``Location`` that is exactly one entry on the API origin."""
-    for prefix in _LOCATION_PREFIXES:
+def _location_id(location: str, resource: str = "entries") -> str | None:
+    """ID from a ``Location`` for one record of the expected resource."""
+    for prefix in (f"https://api.toshl.com/{resource}/", f"/{resource}/"):
         if location.startswith(prefix):
             segment = location[len(prefix) :]
             break

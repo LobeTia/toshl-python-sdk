@@ -9,6 +9,14 @@ from ._budget_models import (
     SummaryTotals,
     SupportedCurrency,
 )
+from ._category_tag_writes import (
+    CategoryCreate,
+    CategoryCreated,
+    CategoryUpdate,
+    TagCreate,
+    TagCreated,
+    TagUpdate,
+)
 from ._client import ToshlClient
 from ._entry_models import (
     Entry,
@@ -31,6 +39,9 @@ __all__ = [
     "BudgetHistory",
     "BudgetRecurrence",
     "Category",
+    "CategoryCreate",
+    "CategoryCreated",
+    "CategoryUpdate",
     "Currency",
     "Entry",
     "EntryCreate",
@@ -50,6 +61,9 @@ __all__ = [
     "SyncCheckpoint",
     "SyncRun",
     "Tag",
+    "TagCreate",
+    "TagCreated",
+    "TagUpdate",
     "ToshlClient",
     "errors",
 ]
