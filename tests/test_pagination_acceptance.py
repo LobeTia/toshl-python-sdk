@@ -15,6 +15,13 @@ import pytest
 import toshl_sdk as sdk
 from toshl_sdk import errors
 
+from _support import (
+    drain,
+    flat,
+    no_sleep,
+    shape,
+)
+
 RESOURCES = [
     ("accounts", "Account", 200),
     ("categories", "Category", 200),
@@ -92,10 +99,6 @@ def sub(text, resource):
     )
 
 
-def no_sleep(_):
-    pytest.fail("unexpected sleep")
-
-
 NO_SLEEP = sdk.RetryPolicy(sleep=no_sleep)
 
 
@@ -106,24 +109,6 @@ def make(wire, **kwargs):
 
 def call(client, resource, method, **kwargs):
     return getattr(getattr(client, resource), method)(**kwargs)
-
-
-def drain(iterator):
-    yielded = []
-    try:
-        for value in iterator:
-            yielded.append(value)
-    except AssertionError:
-        raise
-    except Exception as exc:
-        return yielded, exc
-    return yielded, None
-
-
-def flat(method, yielded):
-    if method == "iter_pages":
-        return [item.id for page in yielded for item in page.items]
-    return [item.id for item in yielded]
 
 
 def pages_requested(wire):
@@ -174,13 +159,6 @@ def test_page_and_pagination_error_exports():
     assert isinstance(errors.PaginationError, type)
     assert issubclass(errors.PaginationError, errors.ResponseDecodeError)
     assert issubclass(errors.PaginationError, errors.ToshlError)
-
-
-def shape(function):
-    return {
-        name: (parameter.kind, parameter.default)
-        for name, parameter in inspect.signature(function).parameters.items()
-    }
 
 
 @pytest.mark.parametrize("resource", NAMES)

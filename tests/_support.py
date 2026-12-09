@@ -1,0 +1,165 @@
+"""Helpers shared by the acceptance tests.
+
+A plain module, imported as a sibling of the test files: pytest's default
+"prepend" import mode puts tests/ (no __init__.py) on sys.path, also when
+validate.sh runs a copy of tests/. Only helpers that behave the
+same in every file live here; helpers that read a file's own constants (token,
+secret, markers) stay in that file.
+"""
+
+import dataclasses
+import datetime
+import inspect
+import json
+import re
+
+import httpx
+import pytest
+
+
+class Stream(httpx.SyncByteStream):
+    """Response body that records whether the client closed it."""
+
+    def __init__(self, content):
+        self.content = content
+        self.closed = False
+
+    def __iter__(self):
+        yield self.content
+
+    def close(self):
+        self.closed = True
+
+
+class LocalDate(datetime.date):
+    """A date subclass that is not a datetime: accepted as a bound."""
+
+
+class LocalDateTime(datetime.datetime):
+    """A datetime subclass: rejected as a bound."""
+
+
+def no_sleep(_):
+    pytest.fail("unexpected sleep")
+
+
+def rel(target, relation="next"):
+    return ("Link", f'<{target}>; rel="{relation}"')
+
+
+def ids(*values):
+    return json.dumps([{"id": value} for value in values]).encode()
+
+
+def query(request):
+    """Decoded query of a request, checking that no key is repeated."""
+    items = request.url.params.multi_items()
+    assert len({key for key, _ in items}) == len(items)
+    return dict(items)
+
+
+def drain(iterator):
+    yielded = []
+    try:
+        for value in iterator:
+            yielded.append(value)
+    except AssertionError:
+        raise
+    except Exception as exc:
+        return yielded, exc
+    return yielded, None
+
+
+def flat(method, yielded):
+    if method == "iter_pages":
+        return [item.id for page in yielded for item in page.items]
+    return [item.id for item in yielded]
+
+
+def shape(function):
+    return {
+        name: (parameter.kind, parameter.default)
+        for name, parameter in inspect.signature(function).parameters.items()
+    }
+
+
+def texts(*values):
+    rendered = "".join(repr(value) + str(value) for value in values)
+    # Default reprs embed memory addresses, whose hex digits can contain the
+    # numeric leak markers by chance. Addresses are not data: drop them.
+    return re.sub(r"0x[0-9a-fA-F]+", "0x", rendered)
+
+
+def sdk_logs(caplog):
+    """Records on any logger other than httpx and httpcore; must be none."""
+    return [
+        record
+        for record in caplog.records
+        if record.name.split(".")[0] not in ("httpx", "httpcore")
+    ]
+
+
+def assert_quiet(caplog, capsys, recwarn):
+    """No SDK log records, no stdout or stderr output and no warnings."""
+    assert sdk_logs(caplog) == []
+    captured = capsys.readouterr()
+    assert (captured.out, captured.err) == ("", "")
+    assert [str(w.message) for w in recwarn] == []
+
+
+def assert_not_chained(exc):
+    """M1a errors: no cause, and no reachable context."""
+    assert exc.__cause__ is None
+    assert exc.__context__ is None or exc.__suppress_context__ is True
+
+
+def assert_unchained(exc):
+    """#8 errors: raised without chaining, cause None and context suppressed."""
+    assert exc.__cause__ is None
+    assert exc.__suppress_context__ is True
+
+
+def reply(content=b"", status=200, headers=()):
+    if isinstance(content, str):
+        content = content.encode()
+    return status, content, list(headers)
+
+
+@dataclasses.dataclass(frozen=True)
+class Num:
+    """A JSON number token exactly as written on the wire."""
+
+    token: str
+
+
+def _reject_constant(name):
+    raise AssertionError(f"non-finite JSON constant {name}")
+
+
+def _unique_pairs(pairs):
+    keys = [key for key, _ in pairs]
+    assert len(set(keys)) == len(keys), "duplicate JSON key"
+    return dict(pairs)
+
+
+def wire_json(content):
+    """Parse raw JSON bytes strictly: UTF-8, unique keys, literal number tokens."""
+    return json.loads(
+        content.decode("utf-8"),
+        parse_float=Num,
+        parse_int=Num,
+        parse_constant=_reject_constant,
+        object_pairs_hook=_unique_pairs,
+    )
+
+
+def cycle_dict():
+    value = {"a": 1}
+    value["self"] = value
+    return value
+
+
+def cycle_list():
+    value = [1]
+    value.append({"k": value})
+    return {"list": value}

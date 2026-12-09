@@ -7,7 +7,6 @@ import datetime
 import inspect
 import json
 import logging
-import re
 from decimal import Decimal
 from urllib.parse import unquote
 
@@ -16,6 +15,21 @@ import pytest
 
 import toshl_sdk as sdk
 from toshl_sdk import errors
+
+from _support import (
+    LocalDate,
+    LocalDateTime,
+    Stream,
+    drain,
+    flat,
+    ids,
+    no_sleep,
+    query,
+    rel,
+    sdk_logs,
+    shape,
+    texts,
+)
 
 LISTS = ["list", "list_page", "iter_pages", "iter_all"]
 ITERATORS = ["iter_pages", "iter_all"]
@@ -108,20 +122,6 @@ REPEAT_EXTRA_ONLY = {
 }
 
 
-class Stream(httpx.SyncByteStream):
-    """Response body that records whether the client closed it."""
-
-    def __init__(self, content):
-        self.content = content
-        self.closed = False
-
-    def __iter__(self):
-        yield self.content
-
-    def close(self):
-        self.closed = True
-
-
 class Wire(httpx.MockTransport):
     """Answers scripted steps in order and records every request it receives."""
 
@@ -152,10 +152,6 @@ def reply(content=b"[]", status=200, headers=()):
     return status, content, list(headers)
 
 
-def rel(target, relation="next"):
-    return ("Link", f'<{target}>; rel="{relation}"')
-
-
 def body(method, *objects):
     """JSON body for a read: an object for get, an array for list methods."""
     objects = objects or ({"id": "x"},)
@@ -167,14 +163,6 @@ def raw(method, *texts):
     if method == "get":
         return texts[0].encode()
     return ("[" + ",".join(texts) + "]").encode()
-
-
-def ids(*values):
-    return json.dumps([{"id": value} for value in values]).encode()
-
-
-def no_sleep(_):
-    pytest.fail("unexpected sleep")
 
 
 NO_SLEEP = sdk.RetryPolicy(sleep=no_sleep)
@@ -221,24 +209,6 @@ def one(client, method, **kwargs):
     return entries[0]
 
 
-def drain(iterator):
-    yielded = []
-    try:
-        for value in iterator:
-            yielded.append(value)
-    except AssertionError:
-        raise
-    except Exception as exc:
-        return yielded, exc
-    return yielded, None
-
-
-def flat(method, yielded):
-    if method == "iter_pages":
-        return [item.id for page in yielded for item in page.items]
-    return [item.id for item in yielded]
-
-
 def assert_on_origin(wire, path="/entries", timeout=None):
     for request in wire.requests:
         assert request.method == "GET"
@@ -249,29 +219,6 @@ def assert_on_origin(wire, path="/entries", timeout=None):
         assert request.headers["authorization"] == AUTH
         assert request.headers["accept"] == ACCEPT
         assert request.extensions["timeout"] == (timeout or DEFAULT_TIMEOUT)
-
-
-def query(request):
-    """Decoded query of a request, checking that no key is repeated."""
-    items = request.url.params.multi_items()
-    assert len({key for key, _ in items}) == len(items)
-    return dict(items)
-
-
-def texts(*values):
-    rendered = "".join(repr(value) + str(value) for value in values)
-    # Default reprs embed memory addresses, whose hex digits can contain the
-    # numeric leak markers by chance. Addresses are not data: drop them.
-    return re.sub(r"0x[0-9a-fA-F]+", "0x", rendered)
-
-
-def sdk_logs(caplog):
-    """Records on any logger other than httpx and httpcore; must be none."""
-    return [
-        record
-        for record in caplog.records
-        if record.name.split(".")[0] not in ("httpx", "httpcore")
-    ]
 
 
 def rejects(client, method, exception=errors.ResponseDecodeError, **kwargs):
@@ -285,14 +232,6 @@ def rejects(client, method, exception=errors.ResponseDecodeError, **kwargs):
         call(client, method, **kwargs)
     assert type(caught.value) is exception
     return caught.value
-
-
-class LocalDate(datetime.date):
-    """A date subclass that is not a datetime: accepted as a bound."""
-
-
-class LocalDateTime(datetime.datetime):
-    """A datetime subclass: rejected as a bound."""
 
 
 # Public API shape
@@ -378,13 +317,6 @@ def test_models_construct_by_keyword_and_reuse_currency():
     assert entry.import_ is imported and entry.transaction is transaction
     assert entry.repeat is repeat and entry.split is split
     assert entry.currency is currency and entry.extra == {"k": 1}
-
-
-def shape(function):
-    return {
-        name: (parameter.kind, parameter.default)
-        for name, parameter in inspect.signature(function).parameters.items()
-    }
 
 
 def test_signatures_and_defaults():
