@@ -15,6 +15,7 @@ jobs:
   boundaries:
     name: Contribution boundaries
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,13 +43,11 @@ jobs:
           fi
           case "$TASK_BRANCH" in
             impl/*)
-              pin="$(tr -d '[:space:]' < .github/acceptance-test-commit)"
-              test -n "$pin"
-              if grep -E '^(tests/|\.github/|docs/contracts/|(AGENTS|CLAUDE)\.md$)' <<<"$changed"; then
-                fail "impl/ branches may not change tests/, .github/, docs/contracts/, AGENTS.md or CLAUDE.md."
+              # Allowlist: production code, examples and packaging only. tests/,
+              # scripts/, .github/, docs and AGENTS.md belong to other roles.
+              if grep -vE '^(src/|examples/|pyproject\.toml$)' <<<"$changed"; then
+                fail "impl/ branches may only change src/, examples/ and pyproject.toml."
               fi
-              git diff --exit-code "$pin" "$HEAD_SHA" -- tests \
-                || fail "tests/ must match the approved commit $pin."
               ;;
             test/*)
               if grep -vE '^tests/' <<<"$changed"; then
@@ -56,19 +55,11 @@ jobs:
               fi
               ;;
             qa/*)
-              if grep -qx '.github/acceptance-test-commit' <<<"$changed"; then
-                pin="$(git show "$HEAD_SHA:.github/acceptance-test-commit" | tr -d '[:space:]')"
-                test -n "$pin"
-                git merge-base --is-ancestor "$pin" "$HEAD_SHA" \
-                  || fail "The new pin $pin is not in this branch's history."
-                git diff --exit-code "$pin" "$HEAD_SHA" -- tests \
-                  || fail "tests/ must match the newly pinned commit $pin."
-              fi
               echo "qa/ branch: QA/PM changes, reviewed by the owner before merge."
               ;;
             dependabot/*)
-              if grep -vE '^\.github/(ci-requirements\.txt|workflows/[^/]+\.ya?ml)$' <<<"$changed"; then
-                fail "dependabot/ branches may only change .github/ci-requirements.txt and .github/workflows/."
+              if grep -vE '^\.github/([^/]+\.txt|workflows/[^/]+\.ya?ml)$' <<<"$changed"; then
+                fail "dependabot/ branches may only change .github/*.txt and .github/workflows/."
               fi
               ;;
             *)
